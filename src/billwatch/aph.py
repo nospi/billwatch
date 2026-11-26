@@ -91,12 +91,26 @@ class Client:
             follow_redirects=True,
         )
 
-    def get(self, url: str) -> bytes:
-        wait = self._last + self.delay - time.monotonic()
-        if wait > 0:
-            time.sleep(wait)
-        resp = self._http.get(url.replace(" ", "%20"))
-        self._last = time.monotonic()
+    def get(self, url: str, retries: int = 3) -> bytes:
+        """GET with the polite delay. Retries timeouts and 5xx errors with a growing wait."""
+        for attempt in range(retries + 1):
+            wait = self._last + self.delay - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+            try:
+                resp = self._http.get(url.replace(" ", "%20"))
+                self._last = time.monotonic()
+                if resp.status_code < 500:
+                    break
+                error: Exception = httpx.HTTPStatusError(
+                    f"{resp.status_code} from APH", request=resp.request, response=resp
+                )
+            except httpx.TransportError as exc:  # timeouts, connection resets
+                self._last = time.monotonic()
+                error = exc
+            if attempt == retries:
+                raise error
+            time.sleep(5 * 2**attempt)
         resp.raise_for_status()
         if b"WAF Block" in resp.content[:2000]:
             raise RuntimeError(f"APH firewall blocked the request: {url}")
@@ -147,15 +161,17 @@ def parse_page(bill_id: str, url: str, page: str) -> BillPage:
 
     summary = " ".join(_between(lines, "Summary", "Progress"))
     progress: list[Stage] = []
-    chamber, event = "", None
+    chamber, pending = "", []
     for line in _between(lines, "Progress", "Documents and transcripts"):
         if line in _CHAMBERS:
-            chamber = line
-        elif _DATE.match(line) and event:
+            chamber, pending = line, []
+        elif _DATE.match(line) and pending:
+            # Assent spans several lines: "Assent", "Act no", ":", "83", "Year", ":", "2026".
+            event = " ".join(pending).replace(" : ", ": ").replace(" :", ":")
             progress.append(Stage(chamber, event, line))
-            event = None
+            pending = []
         else:
-            event = line
+            pending.append(line)
 
     links = [html.unescape(h) for h in re.findall(r'href="([^"]+)"', page)]
     return BillPage(

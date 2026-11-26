@@ -561,3 +561,52 @@ def backfill(
             failed += 1
             console.print(f"[red]{bid}[/] {title}: {exc}")
     console.print(f"Done. {len(items_) - failed} stored, {failed} failed.")
+
+
+@app.command()
+def reindex():
+    """Split every stored version into chunks again, from the cache (after a parser change)."""
+    store, client = _store(), _client()
+    versions = store.all_versions()
+    for v in track(versions, description="Reindexing…", console=console):
+        paras = docx.paragraphs(client.download(v["url"]))
+        parts = clauses.split(paras) if v["kind"] == "bill" else clauses.em_chunks(paras)
+        store.replace_chunks(v["id"], [_chunk(c) for c in parts])
+    console.print(f"Reindexed {len(versions)} versions. Run `billwatch analyse --all` next.")
+
+
+@app.command()
+def gained(
+    limit: Annotated[int, typer.Option(help="Show at most this many bills.")] = 30,
+):
+    """Bills that gained flags between the text as introduced and the latest text.
+
+    These are powers added by amendment, often late and with less attention.
+    """
+    store, rules = _store(), analyse.load_rules(home())
+    labels = {r.id: r.label for r in rules}
+    rows = []
+    for bid in store.amended():
+        vs = store.versions(bid, "bill")
+        cmp = diff.compare(store.chunks(vs[0]["id"]), store.chunks(vs[-1]["id"]), rules)
+        if cmp.gained:
+            rows.append((store.get(bid), vs[0]["label"], vs[-1]["label"], cmp.gained))
+    rows.sort(key=lambda r: (-len({h.rule for h in r[3]}), -len(r[3])))
+
+    table = Table(
+        title=f"{len(rows)} of {len(store.amended())} amended bills gained flags",
+        title_justify="left",
+    )
+    table.add_column("ID", style="cyan", no_wrap=True)
+    table.add_column("Bill", ratio=2, overflow="fold")
+    table.add_column("Versions", no_wrap=True)
+    table.add_column("Flags gained (clause)", ratio=3, overflow="fold")
+    for b, first, last, hits in rows[:limit]:
+        flags = "\n".join(f"[yellow]{labels.get(h.rule, h.rule)}[/]: {h.ref}" for h in hits[:6])
+        if len(hits) > 6:
+            flags += f"\n+{len(hits) - 6} more"
+        table.add_row(b["id"], f"{b['title']}\n[dim]{b['status']}[/]", f"{first}\n→ {last}", flags)
+    console.print(table)
+    console.print(
+        f"Run [bold]billwatch diff <id> --from <first> --to <last>[/] for the text. {DISCLAIMER}"
+    )

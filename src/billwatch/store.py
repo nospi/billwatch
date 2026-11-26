@@ -125,6 +125,29 @@ class Store:
             )
         return vid
 
+    def replace_chunks(self, version_id: int, chunks: list[dict]) -> None:
+        """Rebuild the chunks of a version (they come from the document, so this is safe)."""
+        with self.db:
+            self.db.execute("DELETE FROM chunks WHERE version_id = ?", (version_id,))
+            self.db.executemany(
+                "INSERT INTO chunks (version_id, ord, ref, heading, location, text, sha256)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (version_id, i, c["ref"], c["heading"], c["location"], c["text"], c["sha256"])
+                    for i, c in enumerate(chunks)
+                ],
+            )
+
+    def amended(self) -> list[str]:
+        """Bills with more than one stored text version."""
+        rows = self.db.execute(
+            "SELECT bill_id FROM versions WHERE kind = 'bill' GROUP BY bill_id HAVING COUNT(*) > 1"
+        )
+        return [r[0] for r in rows]
+
+    def all_versions(self) -> list[dict]:
+        return [dict(r) for r in self.db.execute("SELECT * FROM versions ORDER BY id")]
+
     def chunks(self, version_id: int) -> list[dict]:
         rows = self.db.execute(
             "SELECT * FROM chunks WHERE version_id = ? ORDER BY ord", (version_id,)

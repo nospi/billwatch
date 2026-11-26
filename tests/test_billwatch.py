@@ -116,6 +116,7 @@ def test_parse_page_fields_progress_and_documents():
     <p>Progress</p><p>House of Representatives</p>
     <p>Introduced and read a first time</p><p>23 Nov 2026</p>
     <p>Senate</p><p>Second reading moved</p><p>24 Nov 2026</p>
+    <p>Assent</p><p>Act no</p><p>:</p><p>83</p><p>Year</p><p>:</p><p>2026</p><p>11 Sep 2026</p>
     <p>Documents and transcripts</p>
     <a href="https://p/legislation/bills/r1_first-reps/toc_word/a.docx;x">1</a>
     <a href="https://p/legislation/bills/r1_third-reps/toc_word/b.docx;x">3</a>
@@ -128,7 +129,9 @@ def test_parse_page_fields_progress_and_documents():
     assert [(s.chamber, s.date) for s in p.progress] == [
         ("House of Representatives", "23 Nov 2026"),
         ("Senate", "24 Nov 2026"),
+        ("Senate", "11 Sep 2026"),
     ]
+    assert p.progress[-1].event == "Assent Act no: 83 Year: 2026"
     assert "third-reps" in p.bill_doc
     assert p.em_doc.endswith("/EM.docx;x")
 
@@ -216,4 +219,34 @@ def test_versions_are_ordered_oldest_first():
         ("bill", "third-reps"),
         ("bill", "aspassed"),
         ("em", "Supp EM"),
+    ]
+
+
+def test_schedule_items_can_skip_numbers_but_inserted_sections_stay_inside():
+    paras = [
+        "1  Short title",
+        "This Act is the Example Act.",
+        "Schedule 1—Amendments",
+        "Example Act 2000",
+        "75  Section 2",
+        "Repeal the section.",
+        "76  Paragraph 28(2)(e)",
+        "Repeal the paragraph.",
+        "78  Paragraph 29(1)(b)",
+        "Omit something.",
+        "79  Section 33",
+        "Repeal the section, substitute:",
+        "33  Making declaration that actions do not need approval",
+        "(1) The Minister may declare.",
+        "80  Paragraph 31(c)",
+        "Omit something else.",
+    ]
+    refs = [c.ref for c in clauses.split(paras)]
+    assert refs == [
+        "cl 1",
+        "Sch 1 item 75",
+        "Sch 1 item 76",
+        "Sch 1 item 78",
+        "Sch 1 item 79",
+        "Sch 1 item 80",
     ]

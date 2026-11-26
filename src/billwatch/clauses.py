@@ -58,7 +58,7 @@ def split(paragraphs: list[str]) -> list[Clause]:
             continue
         if m := _HEADING.match(line):
             num, heading = m.group(1), m.group(2).strip()
-            if schedule and current is not None and not _next_item(num, current.ref):
+            if schedule and current is not None and not _next_item(num, heading, current.ref):
                 # A section heading inserted by the current item, e.g. "4AB  Definition of ...".
                 current.heading += f" (new s {num} {heading})"
                 current.lines.append(line)
@@ -80,13 +80,32 @@ def split(paragraphs: list[str]) -> list[Clause]:
     return clauses or [Clause("whole", "Whole document", "", list(paragraphs))]
 
 
-def _next_item(num: str, previous_ref: str) -> bool:
-    """Schedule items are plain numbers in sequence; item 1 restarts each schedule."""
+# How the heading of an amending item starts: it names the place it amends.
+_ITEM_HEADING = re.compile(
+    r"^(Sub)?(sections?|paragraphs?|subparagraphs?|clauses?|subclauses?|items?|divisions?|"
+    r"subdivisions?|parts?|chapters?|schedules?|after|before|at the end|in the appropriate|"
+    r"the whole|application|transitional|saving|definitions?|notes?|tables?|repeal|amendments?|"
+    r"heading|title|preamble|section heading)\b",
+    re.IGNORECASE,
+)
+
+
+def _next_item(num: str, heading: str, previous_ref: str) -> bool:
+    """True if a heading inside a schedule starts a new amending item.
+
+    Items are plain numbers that go up, but can skip numbers (an item removed by
+    amendment keeps its gap). A section inserted by an item ("33  Making
+    declaration ...") also has a number, so a jump is accepted only when the
+    heading reads like an item heading.
+    """
     if not num.isdigit():
         return False
     if num == "1" or " item " not in previous_ref:
         return True
-    return int(num) == int(previous_ref.rsplit(" ", 1)[1]) + 1
+    n, prev = int(num), int(previous_ref.rsplit(" ", 1)[1])
+    if n == prev + 1:
+        return True
+    return prev < n <= prev + 20 and bool(_ITEM_HEADING.match(heading))
 
 
 def _body_start(paragraphs: list[str]) -> int | None:

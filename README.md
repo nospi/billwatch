@@ -42,6 +42,8 @@ billwatch diff r7238            # compare the last two text versions: flags gain
 billwatch diff r7238 --from first-reps --to aspassed
 billwatch backfill              # store every bill of the 48th Parliament, all versions (resumable)
 billwatch backfill --since 2022-07-26   # go further back
+billwatch gained                # bills that gained flags by amendment (introduced text -> latest text)
+billwatch reindex               # split all stored versions again from the cache, after a parser change
 ```
 
 Bill IDs are on the APH site: `r` for bills from the House, `s` for bills from the Senate.

@@ -63,3 +63,4 @@ The APH firewall rejects non-browser user agents. billwatch sends a browser user
 - Rules match words, not meaning. They miss powers written in unusual words. They also flag clauses that protect a right (for example, a clause that keeps legal professional privilege). Read the clause.
 - Some powers are visible only from the structure of a bill, for example "examinations of people who are not suspects". Regular expressions do not find these well.
 - Committee inquiries, submission deadlines and Senate Scrutiny of Bills digests are not read yet.
+- The APH feed date is the date a bill was created, not its last change. `fetch` finds stage changes by re-reading the page of every stored bill that is still before Parliament (turn off with `--no-recheck`). Bills you never stored are not rechecked.

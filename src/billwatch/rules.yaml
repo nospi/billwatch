@@ -141,6 +141,7 @@ rules:
       - facial (recognition|image|verification)
       - digital id\b|digital identity
       - identity verification
+      - proof of identity|voter identification|identification document
       - age (assurance|verification)
 
   - id: speech-content

@@ -58,6 +58,11 @@ def split(paragraphs: list[str]) -> list[Clause]:
             continue
         if m := _HEADING.match(line):
             num, heading = m.group(1), m.group(2).strip()
+            if schedule and current is not None and not _next_item(num, current.ref):
+                # A section heading inserted by the current item, e.g. "4AB  Definition of ...".
+                current.heading += f" (new s {num} {heading})"
+                current.lines.append(line)
+                continue
             if schedule:
                 ref = f"Sch {schedule} item {num}"
                 location = ", ".join(x for x in (f"Sch {schedule}", act) if x)
@@ -73,6 +78,15 @@ def split(paragraphs: list[str]) -> list[Clause]:
             current.lines.append(line)
 
     return clauses or [Clause("whole", "Whole document", "", list(paragraphs))]
+
+
+def _next_item(num: str, previous_ref: str) -> bool:
+    """Schedule items are plain numbers in sequence; item 1 restarts each schedule."""
+    if not num.isdigit():
+        return False
+    if num == "1" or " item " not in previous_ref:
+        return True
+    return int(num) == int(previous_ref.rsplit(" ", 1)[1]) + 1
 
 
 def _body_start(paragraphs: list[str]) -> int | None:

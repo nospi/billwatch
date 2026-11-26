@@ -50,45 +50,61 @@ def _bill_id(raw: str) -> str:
 
 @app.command()
 def fetch(
-    days: Annotated[
-        int, typer.Option(help="On the first run, only take bills updated in the last N days.")
-    ] = 30,
+    days: Annotated[int, typer.Option(help="Take new bills introduced in the last N days.")] = 30,
+    recheck: Annotated[
+        bool,
+        typer.Option(
+            help="Also re-read every stored bill still before Parliament, for stage changes."
+        ),
+    ] = True,
     limit: Annotated[int, typer.Option(help="Stop after this many bills (0 = no limit).")] = 0,
 ):
-    """Get new and updated bills from APH, download their text, and analyse them."""
+    """Get new bills and stage changes from APH, download their text, and analyse them.
+
+    The APH feed date is the date a bill was created, so the feed only shows new bills.
+    Stage changes come from re-reading the page of each stored bill that is still active.
+    """
     store, client, rules = _store(), _client(), analyse.load_rules(home())
     with console.status("Reading the APH bills feed…"):
         feed = client.feed()
 
     floor = datetime.now(UTC) - timedelta(days=days)
-    todo = []
+    todo: dict[str, tuple[str, str | None, dict | None]] = {}
     for item in feed:
         known = store.get(item.id)
-        updated = item.updated.astimezone(UTC).isoformat()
-        if known is None and item.updated < floor:
-            continue
-        if known is not None and known["updated"] == updated:
-            continue
-        todo.append((item, updated, known))
-    if limit:
-        todo = todo[:limit]
-    if not todo:
-        console.print("No new or updated bills.")
+        created = item.updated.astimezone(UTC).isoformat()
+        if known is None and item.updated >= floor:
+            todo[item.id] = (item.title, created, None)
+    if recheck:
+        for known in store.query():
+            if _active(known["status"]) and known["id"] not in todo:
+                todo[known["id"]] = (known["title"], known["updated"], known)
+    items = list(todo.items())[: limit or None]
+    if not items:
+        console.print("Nothing to check.")
         return
 
     changes = []
-    for item, updated, known in track(
-        todo, description=f"Fetching {len(todo)} bills…", console=console
+    for bill_id, (title, created, known) in track(
+        items, description=f"Checking {len(items)} bills…", console=console
     ):
         try:
-            change = _process(store, client, rules, item.id, item.title, updated, known)
+            change = _process(store, client, rules, bill_id, title, created, known)
         except Exception as exc:  # noqa: BLE001 - one bad bill must not stop the run
-            console.print(f"[red]{item.id}[/] {item.title}: {exc}")
+            console.print(f"[red]{bill_id}[/] {title}: {exc}")
             continue
         if change:
-            changes.append((item.id, change))
+            changes.append((bill_id, change))
 
-    _summary(store, changes)
+    if changes:
+        _summary(store, changes)
+    else:
+        console.print(f"Checked {len(items)} bills. No new bills and no stage changes.")
+
+
+def _active(status: str | None) -> bool:
+    """True while a bill can still change: before a House, or passed and waiting for assent."""
+    return not status or status.startswith("Before") or "passed" in status.lower()
 
 
 def _process(store, client, rules, bill_id, title, updated, known) -> str | None:
@@ -108,6 +124,7 @@ def _process(store, client, rules, bill_id, title, updated, known) -> str | None
         "updated": updated,
         "first_seen": datetime.now(UTC).isoformat(),
         "progress": progress,
+        "activity": _activity(progress),
         "bill_doc": page.bill_doc,
         "em_doc": page.em_doc,
     }
@@ -127,6 +144,17 @@ def _process(store, client, rules, bill_id, title, updated, known) -> str | None
         bill["seen"] = 0
     store.upsert(bill)
     return change
+
+
+def _activity(progress: list[dict]) -> str | None:
+    """ISO date of the latest stage, e.g. "26 Nov 2026" -> "2026-11-26"."""
+    dates = []
+    for stage in progress:
+        try:
+            dates.append(datetime.strptime(stage["date"], "%d %b %Y").date().isoformat())
+        except ValueError:
+            continue
+    return max(dates) if dates else None
 
 
 def _analyse_docs(client, rules, bill_doc, em_doc) -> dict:
@@ -158,7 +186,9 @@ def _summary(store, changes):
 
 @app.command("list")
 def list_(
-    days: Annotated[int, typer.Option(help="Bills updated in the last N days.")] = 30,
+    days: Annotated[
+        int, typer.Option(help="Bills introduced or with a stage in the last N days.")
+    ] = 30,
     unread: Annotated[
         bool, typer.Option("--unread", help="Only bills you have not opened since they changed.")
     ] = False,
@@ -176,7 +206,7 @@ def list_(
         if (b["score"] or 0) >= min_score
         and (not flag or any(h["rule"] == flag for h in b["hits"] or []))
     ]
-    bills.sort(key=lambda b: b["updated"] or "", reverse=True)
+    bills.sort(key=lambda b: b["activity"] or b["updated"] or "", reverse=True)
     bills.sort(key=lambda b: -(b["score"] or 0))
     table = _table(f"{len(bills)} bills" + (f" (showing {limit})" if len(bills) > limit else ""))
     for b in bills[:limit]:

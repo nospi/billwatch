@@ -22,13 +22,18 @@ BILL = [
     "Schedule 1—Amendments",
     "Crimes Act 1914",
     "12  After section 15",
-    "Insert: a person is not subject to civil or criminal liability for the conduct.",
+    "Insert:",
+    "15A  Protection of officers",
+    "A person is not subject to civil or criminal liability for the conduct.",
+    "13  Section 16",
+    "Repeal the section.",
 ]
 
 
 def test_split_skips_contents_and_tracks_location():
     cs = {c.ref: c for c in clauses.split(BILL)}
-    assert list(cs) == ["cl 1", "cl 126", "cl 157", "Sch 1 item 12"]
+    assert list(cs) == ["cl 1", "cl 126", "cl 157", "Sch 1 item 12", "Sch 1 item 13"]
+    assert "new s 15A" in cs["Sch 1 item 12"].heading
     assert cs["cl 126"].location == "Part 3, Division 6"
     assert cs["cl 157"].location == "Part 5"  # a new Part clears the Division
     assert cs["Sch 1 item 12"].location == "Sch 1, Crimes Act 1914"
@@ -63,7 +68,10 @@ def test_rights_from_statement_of_compatibility():
 
 
 def test_rights_none_engaged_and_missing_statement():
-    none = ["Statement of Compatibility with Human Rights", "This Bill does not engage any of the applicable rights or freedoms."]
+    none = [
+        "Statement of Compatibility with Human Rights",
+        "This Bill does not engage any of the applicable rights or freedoms.",
+    ]
     assert analyse.rights(none) == []
     assert analyse.rights(["No statement here."]) is None
 
@@ -79,7 +87,7 @@ def test_docx_keeps_non_breaking_hyphens():
     xml = (
         '<w:document xmlns:w="w"><w:body>'
         "<w:p><w:r><w:t>Attorney</w:t><w:noBreakHyphen/><w:t>General</w:t></w:r></w:p>"
-        "<w:p><w:r><w:t xml:space=\"preserve\"> </w:t></w:r></w:p>"
+        '<w:p><w:r><w:t xml:space="preserve"> </w:t></w:r></w:p>'
         "<w:p><w:r><w:t>126</w:t><w:tab/><w:t>Heading</w:t></w:r></w:p>"
         "</w:body></w:document>"
     )

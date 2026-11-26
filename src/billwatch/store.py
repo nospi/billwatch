@@ -16,7 +16,8 @@ CREATE TABLE IF NOT EXISTS bills (
     status      TEXT,
     summary     TEXT,
     url         TEXT,
-    updated     TEXT,          -- last update time from the APH feed (ISO 8601)
+    updated     TEXT,          -- creation time of the record in the APH feed (ISO 8601)
+    activity    TEXT,          -- date of the latest stage (ISO 8601 date)
     first_seen  TEXT NOT NULL, -- when billwatch first saw the bill
     progress    TEXT NOT NULL DEFAULT '[]',
     bill_doc    TEXT,
@@ -39,6 +40,9 @@ class Store:
         self.db = sqlite3.connect(path)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        cols = {r[1] for r in self.db.execute("PRAGMA table_info(bills)")}
+        if "activity" not in cols:  # databases created before 0.1.1
+            self.db.execute("ALTER TABLE bills ADD COLUMN activity TEXT")
 
     def get(self, bill_id: str) -> dict | None:
         row = self.db.execute("SELECT * FROM bills WHERE id = ?", (bill_id,)).fetchone()
@@ -58,8 +62,9 @@ class Store:
     def query(self, since: str | None = None, unseen: bool = False) -> list[dict]:
         sql, args = "SELECT * FROM bills WHERE 1=1", []
         if since:
-            sql += " AND updated >= ?"
-            args.append(since)
+            # Recent if it was introduced or had a stage in the window.
+            sql += " AND (updated >= ? OR activity >= ?)"
+            args += [since, since[:10]]
         if unseen:
             sql += " AND seen = 0"
         return [_decode(r) for r in self.db.execute(sql, args)]

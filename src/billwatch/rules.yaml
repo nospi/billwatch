@@ -1,0 +1,179 @@
+# billwatch flag rules.
+#
+# Each rule is a set of case-insensitive regular expressions. The engine runs
+# them on every clause (heading + text) of a bill and records which clauses
+# match. A rule match is a reason to READ that clause. It is not a finding.
+#
+# weight: how much one matching rule adds to a bill's score (counted once per
+# bill, however many clauses match).
+#
+# To change the rules, copy this file to $BILLWATCH_HOME/rules.yaml and edit it.
+# Then run `billwatch analyse --all`.
+
+rules:
+  - id: self-incrimination
+    label: Privilege against self-incrimination
+    weight: 3
+    why: The bill may compel answers that can incriminate the person.
+    patterns:
+      - privilege against self-incrimination
+      - not excused from .{0,160}incriminat
+      - self-incrimination
+
+  - id: legal-privilege
+    label: Legal professional privilege
+    weight: 3
+    why: The bill deals with lawyer-client privilege. It may protect or override it; read the clause.
+    patterns:
+      - legal professional privilege
+      - client legal privilege
+
+  - id: compelled-examination
+    label: Compelled examination or questioning
+    weight: 2
+    why: A person can be summonsed to attend and answer questions.
+    patterns:
+      - summons .{0,60}(attend|appear) .{0,60}examin
+      - examiner may (conduct|summon|require)
+      - compulsory (examination|questioning)
+      - required to answer (a|the|any) question
+
+  - id: non-judicial-warrant
+    label: Warrant issued by a minister or official, not a court
+    weight: 3
+    why: A minister or official, not a judge, can authorise a search or other intrusion.
+    patterns:
+      - (attorney-general|minister|director-general|commissioner|secretary|authorised officer) may (issue|grant) (a |an )?[a-z ]{0,40}warrant
+      - (attorney-general|minister) (may|must) (authorise|approve) .{0,40}(search|entry|surveillance)
+
+  - id: covert-powers
+    label: Covert powers
+    weight: 3
+    why: The power can be used in secret, without notice to the affected person.
+    patterns:
+      - covert(ly)?
+      - conceal the fact that .{0,60}(done|executed|exercised)
+      - controlled (operation|intelligence operation)
+
+  - id: immunity
+    label: Immunity from liability for officials
+    weight: 3
+    why: Officials or participants may be protected from civil or criminal liability.
+    patterns:
+      - not (subject to|liable to|liable for) (any )?(civil|criminal) (or (civil|criminal) )?(liability|proceedings|action)
+      - immunity from (civil|criminal)|(civil|criminal) immunity
+      - protection from (civil |criminal )?liability
+
+  - id: non-suspect
+    label: Powers usable against people who are not suspects
+    weight: 3
+    why: The text suggests powers can apply whether or not the person is suspected of an offence.
+    patterns:
+      - (whether or not|regardless of whether|irrespective of whether) .{0,80}(suspect|charged|committed|involved in)
+      - (person|individual) who is not (a )?suspect
+
+  - id: secrecy
+    label: Secrecy and non-disclosure offences
+    weight: 2
+    why: People may commit an offence if they tell others about the matter, for example a summons.
+    patterns:
+      - non-?disclosure notation
+      - must not disclose
+      - unauthorised disclosure
+      - secrecy
+
+  - id: reverse-burden
+    label: Reverse burden of proof
+    weight: 2
+    why: The defendant must prove a matter, not the prosecution.
+    patterns:
+      - defendant bears an? (evidential|legal) burden
+
+  - id: strict-liability
+    label: Strict liability offences
+    weight: 1
+    why: The prosecution does not need to prove intent.
+    patterns:
+      - strict liability
+
+  - id: high-penalty
+    label: Imprisonment of 5 years or more
+    weight: 1
+    why: The bill creates or changes offences with heavy prison terms.
+    patterns:
+      - imprisonment for ([5-9]|[1-9]\d) years
+      - imprisonment for life
+
+  - id: detention
+    label: Detention, arrest or apprehension
+    weight: 2
+    why: A person can be detained, arrested or apprehended.
+    patterns:
+      - apprehen(d|sion) of (a |the )?witness
+      - apprehend and detain|warrant to apprehend
+      - preventative detention|control order
+      - (may|power to) (arrest|detain)
+
+  - id: travel-restriction
+    label: Passport or travel restrictions
+    weight: 2
+    why: A person can be made to surrender travel documents or be stopped from leaving.
+    patterns:
+      - (surrender|deliver) .{0,40}(passport|travel document)
+      - prevent .{0,30}(leaving|departing) australia
+
+  - id: surveillance-data
+    label: Surveillance, interception or data access
+    weight: 2
+    why: The bill deals with interception, surveillance devices, computer access or stored data.
+    patterns:
+      - telecommunications data|data retention|metadata
+      - intercept(ion)? warrant|interception
+      - surveillance device|computer access warrant|data disruption
+      - technical assistance (notice|request)|systemic weakness
+
+  - id: identity-biometrics
+    label: Digital ID, biometrics or age verification
+    weight: 2
+    why: The bill deals with identity systems, biometrics or age checks.
+    patterns:
+      - biometric
+      - facial (recognition|image|verification)
+      - digital id\b|digital identity
+      - identity verification
+      - age (assurance|verification)
+
+  - id: speech-content
+    label: Speech, content removal or misinformation
+    weight: 2
+    why: The bill may limit what people can say or publish online.
+    patterns:
+      - misinformation|disinformation
+      - (removal|takedown|blocking) notice
+      - esafety commissioner
+      - vilification|hate speech|prohibited symbol
+
+  - id: delegated-power
+    label: Broad delegated law-making (Henry VIII clauses)
+    weight: 2
+    why: The executive can change how the Act works by regulation or rules, without a new Act.
+    patterns:
+      - (rules|regulations) may (modify|amend|override|exclude)
+      - modif(y|ies) the operation of (this act|the act)
+
+  - id: no-review
+    label: Decisions excluded from review
+    weight: 1
+    why: Some decisions cannot be reviewed on their merits or by a court.
+    patterns:
+      - not (a )?reviewable decision
+      - not subject to (merits |judicial )?review
+      - (privative|ouster) clause
+
+  - id: retrospective
+    label: Retrospective operation
+    weight: 2
+    why: The law may apply to conduct that happened before it commenced.
+    patterns:
+      - retrospectiv
+      - taken to have (had )?effect (from|on and after) .{0,40}(before|20\d\d)

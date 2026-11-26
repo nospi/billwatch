@@ -1,0 +1,197 @@
+"""Read bills from the Parliament of Australia (APH) website.
+
+Sources:
+- ParlInfo "billhome" RSS feed: every bill, newest update first (about 500 items).
+- APH bill page: type, sponsor or portfolio, status, summary, progress, documents.
+- ParlInfo downloads: bill text and explanatory memorandum (.docx).
+
+The APH firewall rejects non-browser user agents. We send a browser user agent
+with a "billwatch" suffix so the tool still shows in their logs, wait between
+requests, and cache every download.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import html
+import re
+import time
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass, field
+from datetime import datetime
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+
+import httpx
+
+USER_AGENT = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/131.0 Safari/537.36 billwatch/0.1"
+)
+FEED_URL = (
+    "https://parlinfo.aph.gov.au/parlInfo/feeds/rss.w3p;adv=yes;orderBy=date-eFirst;"
+    "page=0;query=Dataset%3Abillhome;resCount=500"
+)
+PAGE_URL = "https://www.aph.gov.au/Parliamentary_Business/Bills_Legislation/Bills_Search_Results/Result?bId={id}"
+DELAY = 1.0  # seconds between requests to APH
+
+_ID = re.compile(r"billhome(?:%2F|/)([rs]\d+)")
+_DATE = re.compile(r"^\d{2} [A-Z][a-z]{2} \d{4}$")
+_CHAMBERS = {"House of Representatives", "Senate"}
+
+
+@dataclass
+class FeedItem:
+    id: str
+    title: str
+    updated: datetime
+
+
+@dataclass
+class Stage:
+    chamber: str
+    event: str
+    date: str  # as printed by APH, e.g. "25 Mar 2026"
+
+
+@dataclass
+class BillPage:
+    id: str
+    title: str
+    url: str
+    fields: dict[str, str]
+    summary: str
+    progress: list[Stage] = field(default_factory=list)
+    bill_doc: str | None = None  # URL of the latest bill text (.docx)
+    em_doc: str | None = None  # URL of the explanatory memorandum (.docx)
+
+
+class Client:
+    def __init__(self, cache: Path, delay: float = DELAY):
+        self.cache = cache
+        self.cache.mkdir(parents=True, exist_ok=True)
+        self.delay = delay
+        self._last = 0.0
+        self._http = httpx.Client(
+            headers={"User-Agent": USER_AGENT, "Accept": "text/html,application/xml,*/*"},
+            timeout=60,
+            follow_redirects=True,
+        )
+
+    def get(self, url: str) -> bytes:
+        wait = self._last + self.delay - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        resp = self._http.get(url.replace(" ", "%20"))
+        self._last = time.monotonic()
+        resp.raise_for_status()
+        if b"WAF Block" in resp.content[:2000]:
+            raise RuntimeError(f"APH firewall blocked the request: {url}")
+        return resp.content
+
+    def download(self, url: str) -> bytes:
+        """Fetch a document once; later calls read the local cache."""
+        path = self.cache / hashlib.sha1(url.encode()).hexdigest()
+        if path.exists():
+            return path.read_bytes()
+        data = self.get(url)
+        path.write_bytes(data)
+        return data
+
+    def feed(self) -> list[FeedItem]:
+        return parse_feed(self.get(FEED_URL))
+
+    def page(self, bill_id: str) -> BillPage:
+        url = PAGE_URL.format(id=bill_id)
+        return parse_page(bill_id, url, self.get(url).decode("utf-8", errors="ignore"))
+
+
+def parse_feed(xml: bytes) -> list[FeedItem]:
+    items = []
+    for it in ET.fromstring(xml).iter("item"):
+        m = _ID.search(it.findtext("link") or "")
+        if not m:
+            continue
+        items.append(
+            FeedItem(
+                id=m.group(1),
+                title=(it.findtext("title") or "").strip(),
+                updated=parsedate_to_datetime(it.findtext("pubDate")),
+            )
+        )
+    return items
+
+
+def parse_page(bill_id: str, url: str, page: str) -> BillPage:
+    fields = {
+        _text(dt): _text(dd)
+        for dt, dd in re.findall(r"<dt[^>]*>(.*?)</dt>\s*<dd[^>]*>(.*?)</dd>", page, re.DOTALL)
+    }
+    lines = _lines(page)
+    titles = [t for h in re.findall(r"<h1[^>]*>(.*?)</h1>", page, re.DOTALL) if (t := _text(h))]
+    title = titles[0] if titles else ""
+
+    summary = " ".join(_between(lines, "Summary", "Progress"))
+    progress: list[Stage] = []
+    chamber, event = "", None
+    for line in _between(lines, "Progress", "Documents and transcripts"):
+        if line in _CHAMBERS:
+            chamber = line
+        elif _DATE.match(line) and event:
+            progress.append(Stage(chamber, event, line))
+            event = None
+        else:
+            event = line
+
+    links = [html.unescape(h) for h in re.findall(r'href="([^"]+)"', page)]
+    return BillPage(
+        id=bill_id,
+        title=title,
+        url=url,
+        fields=fields,
+        summary=summary,
+        progress=progress,
+        bill_doc=_pick_bill(bill_id, links),
+        em_doc=_pick_em(bill_id, links),
+    )
+
+
+def _pick_bill(bill_id: str, links: list[str]) -> str | None:
+    """Latest version of the bill text: as passed, then third reading, then first."""
+    docs = [u for u in links if f"/bills/{bill_id}_" in u and "/toc_word/" in u]
+    for version in ("_aspassed/", "_third-", "_first-"):
+        for u in docs:
+            if version in u:
+                return u
+    return docs[0] if docs else None
+
+
+def _pick_em(bill_id: str, links: list[str]) -> str | None:
+    """The main explanatory memorandum: revised if there is one, not a supplementary."""
+    docs = [u for u in links if f"/ems/{bill_id}_ems_" in u and "/upload_word/" in u]
+    for u in docs:
+        if "revised" in u.lower():
+            return u
+    for u in docs:
+        if "supp" not in u.lower():
+            return u
+    return docs[0] if docs else None
+
+
+def _lines(page: str) -> list[str]:
+    body = re.sub(r"<script.*?</script>|<style.*?</style>", "", page, flags=re.DOTALL)
+    text = html.unescape(re.sub(r"<[^>]+>", "\n", body))
+    return [ln.strip() for ln in text.split("\n") if ln.strip()]
+
+
+def _between(lines: list[str], start: str, end: str) -> list[str]:
+    try:
+        a = lines.index(start) + 1
+    except ValueError:
+        return []
+    b = lines.index(end, a) if end in lines[a:] else len(lines)
+    return lines[a:b]
+
+
+def _text(fragment: str) -> str:
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", fragment))).strip()

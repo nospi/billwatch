@@ -1,0 +1,125 @@
+import io
+import zipfile
+
+from billwatch import analyse, aph, clauses, docx
+
+BILL = [
+    "A Bill for an Act about examinations",
+    "Contents",
+    "Part 1—Preliminary\t1",
+    "1\tShort title\t2",
+    "126\tLimit on privilege against self-incrimination\t90",
+    "1  Short title",
+    "This Act is the Example Act 2026.",
+    "Part 3—Examinations",
+    "Division 6—Privileges",
+    "126  Limit on privilege against self-incrimination",
+    "(1) An individual is not excused from giving an answer on the ground that it might tend to incriminate the individual.",
+    "Part 5—Search warrants",
+    "157  Attorney-General may issue premises search warrants",
+    "(1) The Attorney-General may issue a warrant in respect of premises.",
+    "(2) The warrant may authorise the doing of anything to conceal the fact that a thing has been done under the warrant.",
+    "Schedule 1—Amendments",
+    "Crimes Act 1914",
+    "12  After section 15",
+    "Insert: a person is not subject to civil or criminal liability for the conduct.",
+]
+
+
+def test_split_skips_contents_and_tracks_location():
+    cs = {c.ref: c for c in clauses.split(BILL)}
+    assert list(cs) == ["cl 1", "cl 126", "cl 157", "Sch 1 item 12"]
+    assert cs["cl 126"].location == "Part 3, Division 6"
+    assert cs["cl 157"].location == "Part 5"  # a new Part clears the Division
+    assert cs["Sch 1 item 12"].location == "Sch 1, Crimes Act 1914"
+
+
+def test_split_without_headings_returns_whole_document():
+    assert [c.ref for c in clauses.split(["Just some text."])] == ["whole"]
+
+
+def test_flags_cite_the_matching_clause():
+    rules = analyse.load_rules()
+    hits = analyse.flag(clauses.split(BILL), rules)
+    found = {(h.rule, h.ref) for h in hits}
+    assert ("self-incrimination", "cl 126") in found
+    assert ("non-judicial-warrant", "cl 157") in found
+    assert ("covert-powers", "cl 157") in found
+    assert ("immunity", "Sch 1 item 12") in found
+    assert not any(h.ref == "cl 1" for h in hits)
+
+
+def test_rights_from_statement_of_compatibility():
+    em = [
+        "Explanatory memorandum",
+        "Statement of Compatibility with Human Rights",
+        "The Bill engages the right to privacy in article 17 of the ICCPR.",
+        "The Bill may limit the right to privacy. The limitation is reasonable.",
+        "The Bill promotes freedom of expression.",
+    ]
+    got = {r.name: r for r in analyse.rights(em)}
+    assert got["Privacy"].limited and got["Privacy"].mentions == 2
+    assert not got["Freedom of expression"].limited
+
+
+def test_rights_none_engaged_and_missing_statement():
+    none = ["Statement of Compatibility with Human Rights", "This Bill does not engage any of the applicable rights or freedoms."]
+    assert analyse.rights(none) == []
+    assert analyse.rights(["No statement here."]) is None
+
+
+def test_score_counts_each_rule_once_plus_limited_rights():
+    rules = analyse.load_rules()
+    hits = [analyse.Hit("strict-liability", f"cl {n}", "", "", "") for n in range(5)]
+    rights = [analyse.Right("Privacy", 3, True), analyse.Right("Work", 1, False)]
+    assert analyse.score(hits, rules, rights) == 1 + 1
+
+
+def test_docx_keeps_non_breaking_hyphens():
+    xml = (
+        '<w:document xmlns:w="w"><w:body>'
+        "<w:p><w:r><w:t>Attorney</w:t><w:noBreakHyphen/><w:t>General</w:t></w:r></w:p>"
+        "<w:p><w:r><w:t xml:space=\"preserve\"> </w:t></w:r></w:p>"
+        "<w:p><w:r><w:t>126</w:t><w:tab/><w:t>Heading</w:t></w:r></w:p>"
+        "</w:body></w:document>"
+    )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("word/document.xml", xml)
+    assert docx.paragraphs(buf.getvalue()) == ["Attorney-General", "126\tHeading"]
+
+
+def test_parse_feed_reads_house_and_senate_ids():
+    xml = b"""<rss><channel>
+    <item><title>A Bill 2026</title>
+      <link>https://parlinfo.aph.gov.au:443/x;query=Id%3A%22legislation%2Fbillhome%2Fr7454%22</link>
+      <pubDate>Thu, 26 Nov 2026 09:01:37 +1100</pubDate></item>
+    <item><title>B Bill 2026</title>
+      <link>https://parlinfo.aph.gov.au:443/x;query=Id%3A%22legislation%2Fbillhome%2Fs1532%22</link>
+      <pubDate>Wed, 25 Nov 2026 17:14:07 +1100</pubDate></item>
+    </channel></rss>"""
+    assert [i.id for i in aph.parse_feed(xml)] == ["r7454", "s1532"]
+
+
+def test_parse_page_fields_progress_and_documents():
+    page = """
+    <h1></h1><h1>Example Bill 2026</h1>
+    <dl><dt>Type</dt><dd>Private</dd><dt>Sponsor(s)</dt><dd>SMITH, Jane, MP</dd></dl>
+    <p>Progress</p><p>House of Representatives</p>
+    <p>Introduced and read a first time</p><p>23 Nov 2026</p>
+    <p>Senate</p><p>Second reading moved</p><p>24 Nov 2026</p>
+    <p>Documents and transcripts</p>
+    <a href="https://p/legislation/bills/r1_first-reps/toc_word/a.docx;x">1</a>
+    <a href="https://p/legislation/bills/r1_third-reps/toc_word/b.docx;x">3</a>
+    <a href="https://p/legislation/ems/r1_ems_1/upload_word/Supp%20EM.docx;x">s</a>
+    <a href="https://p/legislation/ems/r1_ems_2/upload_word/EM.docx;x">e</a>
+    """
+    p = aph.parse_page("r1", "u", page)
+    assert p.title == "Example Bill 2026"
+    assert p.fields["Sponsor(s)"] == "SMITH, Jane, MP"
+    assert [(s.chamber, s.date) for s in p.progress] == [
+        ("House of Representatives", "23 Nov 2026"),
+        ("Senate", "24 Nov 2026"),
+    ]
+    assert "third-reps" in p.bill_doc
+    assert p.em_doc.endswith("/EM.docx;x")

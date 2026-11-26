@@ -1,0 +1,84 @@
+"""Split bill text into clauses (or schedule items) so every flag has a citation."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+# "126  Self-incrimination etc." or "126\tSelf-incrimination etc."
+# Table-of-contents lines end with a tab and a page number, so they do not match.
+_HEADING = re.compile(r"^(\d+[A-Z]*)[\t ]+([A-Z(][^\t]{1,200}?)$")
+_TOC_TAIL = re.compile(r"\t\d+$")
+_STRUCT = re.compile(r"^(Chapter|Part|Division|Subdivision)\s+([0-9A-Z]+)\s*[—–-]\s*(.+)$")
+_SCHEDULE = re.compile(r"^Schedule\s+(\d+[A-Z]*)\s*[—–-]\s*(.+)$")
+# An Act title on its own line inside a schedule, e.g. "Crimes Act 1914".
+_ACT = re.compile(r"^[A-Z][A-Za-z ,'()&-]+ Act \d{4}$")
+
+
+@dataclass
+class Clause:
+    ref: str  # "cl 126" or "Sch 1 item 12"
+    heading: str
+    location: str  # "Part 3, Division 6" or "Sch 1, Crimes Act 1914"
+    lines: list[str] = field(default_factory=list)
+
+    @property
+    def text(self) -> str:
+        return " ".join(self.lines)
+
+
+def split(paragraphs: list[str]) -> list[Clause]:
+    """Return the clauses of a bill. Front matter and the contents table are skipped."""
+    start = _body_start(paragraphs)
+    if start is None:
+        return [Clause("whole", "Whole document", "", list(paragraphs))]
+
+    clauses: list[Clause] = []
+    struct: dict[str, str] = {}
+    schedule: str | None = None
+    act: str | None = None
+    current: Clause | None = None
+
+    for line in paragraphs[start:]:
+        if _TOC_TAIL.search(line):
+            continue
+        if m := _SCHEDULE.match(line):
+            schedule, act, struct = m.group(1), None, {}
+            continue
+        if m := _STRUCT.match(line):
+            level = m.group(1)
+            struct[level] = f"{level} {m.group(2)}"
+            # A new Part resets the Division below it, and so on.
+            order = ["Chapter", "Part", "Division", "Subdivision"]
+            for lower in order[order.index(level) + 1 :]:
+                struct.pop(lower, None)
+            continue
+        if schedule and _ACT.match(line):
+            act = line
+            continue
+        if m := _HEADING.match(line):
+            num, heading = m.group(1), m.group(2).strip()
+            if schedule:
+                ref = f"Sch {schedule} item {num}"
+                location = ", ".join(x for x in (f"Sch {schedule}", act) if x)
+            else:
+                ref = f"cl {num}"
+                location = ", ".join(
+                    struct[k] for k in ("Chapter", "Part", "Division") if k in struct
+                )
+            current = Clause(ref, heading, location)
+            clauses.append(current)
+            continue
+        if current is not None:
+            current.lines.append(line)
+
+    return clauses or [Clause("whole", "Whole document", "", list(paragraphs))]
+
+
+def _body_start(paragraphs: list[str]) -> int | None:
+    """Index of the first real clause heading ("1  Short title" in most bills)."""
+    for i, line in enumerate(paragraphs):
+        m = _HEADING.match(line)
+        if m and m.group(1) == "1" and not _TOC_TAIL.search(line):
+            return i
+    return None

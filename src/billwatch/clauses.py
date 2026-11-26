@@ -96,3 +96,29 @@ def _body_start(paragraphs: list[str]) -> int | None:
         if m and m.group(1) == "1" and not _TOC_TAIL.search(line):
             return i
     return None
+
+
+# A short line with no full stop at the end is probably a heading in an EM.
+_EM_HEADING = re.compile(r"^[A-Z][^.]{2,100}$")
+
+
+def em_chunks(paragraphs: list[str], words: int = 250) -> list[Clause]:
+    """Group EM paragraphs into chunks of about `words` words, cut at headings.
+
+    The ref is the number of the first paragraph ("EM para 40"), so a reader can find it.
+    """
+    chunks: list[Clause] = []
+    heading = ""
+    current: Clause | None = None
+    count = 0
+    for i, para in enumerate(paragraphs, start=1):
+        is_heading = bool(_EM_HEADING.match(para)) and len(para.split()) <= 14
+        if is_heading:
+            heading = para
+        if current is None or is_heading or count >= words:
+            current = Clause(f"EM para {i}", heading, "", [])
+            chunks.append(current)
+            count = 0
+        current.lines.append(para)
+        count += len(para.split())
+    return chunks

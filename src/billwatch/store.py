@@ -29,6 +29,32 @@ CREATE TABLE IF NOT EXISTS bills (
     seen        INTEGER NOT NULL DEFAULT 0  -- 1 after the user marks the bill as read
 );
 CREATE INDEX IF NOT EXISTS bills_updated ON bills(updated);
+
+-- Every document version we have seen. Rows are never changed or deleted.
+CREATE TABLE IF NOT EXISTS versions (
+    id       INTEGER PRIMARY KEY,
+    bill_id  TEXT NOT NULL REFERENCES bills(id),
+    kind     TEXT NOT NULL,          -- "bill" or "em"
+    label    TEXT NOT NULL,          -- "first-reps", "third-reps", "aspassed", EM file name
+    ord      INTEGER NOT NULL,       -- position on the bill page (bill text oldest first)
+    url      TEXT NOT NULL UNIQUE,
+    sha256   TEXT NOT NULL,          -- of the downloaded file
+    fetched  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS versions_bill ON versions(bill_id, kind, ord);
+
+-- Searchable units: one clause or schedule item of a bill, or a group of EM paragraphs.
+CREATE TABLE IF NOT EXISTS chunks (
+    id          INTEGER PRIMARY KEY,
+    version_id  INTEGER NOT NULL REFERENCES versions(id),
+    ord         INTEGER NOT NULL,
+    ref         TEXT NOT NULL,       -- "cl 126", "Sch 1 item 12", "EM para 40"
+    heading     TEXT NOT NULL,
+    location    TEXT NOT NULL,
+    text        TEXT NOT NULL,
+    sha256      TEXT NOT NULL        -- of heading + text, to find changed clauses
+);
+CREATE INDEX IF NOT EXISTS chunks_version ON chunks(version_id, ord);
 """
 
 _JSON = ("progress", "hits", "rights")
@@ -68,6 +94,48 @@ class Store:
         if unseen:
             sql += " AND seen = 0"
         return [_decode(r) for r in self.db.execute(sql, args)]
+
+    def version(self, url: str) -> dict | None:
+        row = self.db.execute("SELECT * FROM versions WHERE url = ?", (url,)).fetchone()
+        return dict(row) if row else None
+
+    def versions(self, bill_id: str, kind: str | None = None) -> list[dict]:
+        sql, args = "SELECT * FROM versions WHERE bill_id = ?", [bill_id]
+        if kind:
+            sql += " AND kind = ?"
+            args.append(kind)
+        return [dict(r) for r in self.db.execute(sql + " ORDER BY kind, ord", args)]
+
+    def add_version(self, version: dict, chunks: list[dict]) -> int:
+        """Store a document version and its chunks in one transaction."""
+        with self.db:
+            cur = self.db.execute(
+                "INSERT INTO versions (bill_id, kind, label, ord, url, sha256, fetched)"
+                " VALUES (:bill_id, :kind, :label, :ord, :url, :sha256, :fetched)",
+                version,
+            )
+            vid = cur.lastrowid
+            self.db.executemany(
+                "INSERT INTO chunks (version_id, ord, ref, heading, location, text, sha256)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (vid, i, c["ref"], c["heading"], c["location"], c["text"], c["sha256"])
+                    for i, c in enumerate(chunks)
+                ],
+            )
+        return vid
+
+    def chunks(self, version_id: int) -> list[dict]:
+        rows = self.db.execute(
+            "SELECT * FROM chunks WHERE version_id = ? ORDER BY ord", (version_id,)
+        )
+        return [dict(r) for r in rows]
+
+    def without_versions(self) -> list[str]:
+        rows = self.db.execute(
+            "SELECT id FROM bills WHERE id NOT IN (SELECT DISTINCT bill_id FROM versions)"
+        )
+        return [r[0] for r in rows]
 
     def all_ids(self) -> list[str]:
         return [r[0] for r in self.db.execute("SELECT id FROM bills")]

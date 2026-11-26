@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from email.utils import parsedate_to_datetime
 from pathlib import Path
+from urllib.parse import unquote
 
 import httpx
 
@@ -30,7 +31,7 @@ USER_AGENT = (
 )
 FEED_URL = (
     "https://parlinfo.aph.gov.au/parlInfo/feeds/rss.w3p;adv=yes;orderBy=date-eFirst;"
-    "page=0;query=Dataset%3Abillhome;resCount=500"
+    "page={page};query=Dataset%3Abillhome;resCount=500"
 )
 PAGE_URL = "https://www.aph.gov.au/Parliamentary_Business/Bills_Legislation/Bills_Search_Results/Result?bId={id}"
 DELAY = 1.0  # seconds between requests to APH
@@ -55,6 +56,17 @@ class Stage:
 
 
 @dataclass
+class Version:
+    kind: str  # "bill" or "em"
+    label: str  # "first-reps", "third-reps", "aspassed", or the EM file name
+    url: str
+
+
+# Order of bill text versions, oldest first.
+_BILL_ORDER = ("first-", "third-", "aspassed")
+
+
+@dataclass
 class BillPage:
     id: str
     title: str
@@ -64,6 +76,7 @@ class BillPage:
     progress: list[Stage] = field(default_factory=list)
     bill_doc: str | None = None  # URL of the latest bill text (.docx)
     em_doc: str | None = None  # URL of the explanatory memorandum (.docx)
+    versions: list[Version] = field(default_factory=list)  # every document, oldest bill text first
 
 
 class Client:
@@ -98,8 +111,9 @@ class Client:
         path.write_bytes(data)
         return data
 
-    def feed(self) -> list[FeedItem]:
-        return parse_feed(self.get(FEED_URL))
+    def feed(self, page: int = 0) -> list[FeedItem]:
+        """One page of the feed (500 bills). Page 0 is the newest; higher pages go back in time."""
+        return parse_feed(self.get(FEED_URL.format(page=page)))
 
     def page(self, bill_id: str) -> BillPage:
         url = PAGE_URL.format(id=bill_id)
@@ -153,7 +167,33 @@ def parse_page(bill_id: str, url: str, page: str) -> BillPage:
         progress=progress,
         bill_doc=_pick_bill(bill_id, links),
         em_doc=_pick_em(bill_id, links),
+        versions=_versions(bill_id, links),
     )
+
+
+def _versions(bill_id: str, links: list[str]) -> list[Version]:
+    """Every bill text and EM on the page, without duplicates. Bill text oldest first."""
+    seen: set[str] = set()
+    bills, ems = [], []
+    for u in links:
+        if u in seen:
+            continue
+        if m := re.search(rf"/bills/{bill_id}_([^/]+)/toc_word/", u):
+            seen.add(u)
+            bills.append(Version("bill", m.group(1), u))
+        elif m := re.search(rf"/ems/{bill_id}_ems_[^/]+/upload_word/([^;]+)", u):
+            seen.add(u)
+            name = re.sub(r"\.docx$", "", unquote(m.group(1)), flags=re.IGNORECASE)
+            ems.append(Version("em", name, u))
+    bills.sort(key=lambda v: _bill_rank(v.label))
+    return bills + ems
+
+
+def _bill_rank(label: str) -> int:
+    for i, prefix in enumerate(_BILL_ORDER):
+        if label.startswith(prefix):
+            return i
+    return len(_BILL_ORDER)
 
 
 def _pick_bill(bill_id: str, links: list[str]) -> str | None:

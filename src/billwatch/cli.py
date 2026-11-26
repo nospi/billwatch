@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 from dataclasses import asdict
@@ -15,7 +16,7 @@ from rich.markdown import Markdown
 from rich.progress import track
 from rich.table import Table
 
-from . import analyse, aph, clauses, docx
+from . import analyse, aph, clauses, diff, docx
 from .store import Store
 
 app = typer.Typer(
@@ -133,17 +134,70 @@ def _process(store, client, rules, bill_id, title, updated, known) -> str | None
     if new_docs or known.get("analysed") is None:
         bill.update(_analyse_docs(client, rules, page.bill_doc, page.em_doc))
 
+    store.upsert(bill)
+    had_versions = bool(store.versions(bill_id))
+    new_texts = _sync_versions(store, client, rules, page)
+
     change = None
     if known is None:
         change = "new"
+    elif new_texts and had_versions:
+        change = "; ".join(new_texts)
     elif new_docs:
         change = "new text"
     elif known["progress"] != progress and progress:
         change = progress[-1]["event"]
     if change:
-        bill["seen"] = 0
-    store.upsert(bill)
+        store.mark_seen([bill_id], seen=False)
     return change
+
+
+def _sync_versions(store, client, rules, page: aph.BillPage) -> list[str]:
+    """Download and store every document version we do not have yet.
+
+    Returns a short note for each new bill text that follows an earlier one,
+    e.g. "third-reps: 4 clauses changed, +1 flag".
+    """
+    notes = []
+    for ord_, v in enumerate(page.versions):
+        if store.version(v.url):
+            continue
+        data = client.download(v.url)
+        paras = docx.paragraphs(data)
+        parts = clauses.split(paras) if v.kind == "bill" else clauses.em_chunks(paras)
+        previous = store.versions(page.id, "bill") if v.kind == "bill" else []
+        store.add_version(
+            {
+                "bill_id": page.id,
+                "kind": v.kind,
+                "label": v.label,
+                "ord": ord_,
+                "url": v.url,
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "fetched": datetime.now(UTC).isoformat(),
+            },
+            [_chunk(c) for c in parts],
+        )
+        if previous:
+            old = store.chunks(previous[-1]["id"])
+            cmp = diff.compare(old, [_chunk(c) for c in parts], rules)
+            n = cmp.counts()
+            note = f"{v.label}: {n['changed'] + n['added'] + n['removed']} clauses changed"
+            if cmp.gained or cmp.lost:
+                note += f", +{len(cmp.gained)}/-{len(cmp.lost)} flags"
+            notes.append(note)
+    return notes
+
+
+def _chunk(c: clauses.Clause) -> dict:
+    text = re.sub(r"\s+", " ", c.text).strip()
+    return {
+        "ref": c.ref,
+        "heading": c.heading,
+        "location": c.location,
+        "text": text,
+        "sha256": hashlib.sha256(f"{c.heading}\n{text}".encode()).hexdigest(),
+    }
 
 
 def _activity(progress: list[dict]) -> str | None:
@@ -402,3 +456,108 @@ def rules():
     for r in analyse.load_rules(home()):
         table.add_row(r.id, str(r.weight), r.label, r.why)
     console.print(table)
+
+
+@app.command("diff")
+def diff_(
+    bill_id: Annotated[str, typer.Argument(help="Bill id, e.g. r7238.")],
+    old: Annotated[str | None, typer.Option("--from", help="Older version label.")] = None,
+    new: Annotated[str | None, typer.Option("--to", help="Newer version label.")] = None,
+    limit: Annotated[int, typer.Option(help="Changed clauses to print in full (0 = all).")] = 15,
+):
+    """Compare two versions of a bill's text: flags gained or lost, then clause changes."""
+    store = _store()
+    bid = _bill_id(bill_id)
+    versions = store.versions(bid, "bill")
+    labels = [v["label"] for v in versions]
+    if len(versions) < 2 and not (old and new):
+        console.print(
+            f"{bid} has {len(versions)} stored version(s): {', '.join(labels) or 'none'}."
+        )
+        return
+    by_label = {v["label"]: v for v in versions}
+    try:
+        a = by_label[old] if old else versions[-2]
+        b = by_label[new] if new else versions[-1]
+    except KeyError as exc:
+        raise typer.BadParameter(f"No version {exc}. Stored: {', '.join(labels)}") from exc
+
+    cmp = diff.compare(store.chunks(a["id"]), store.chunks(b["id"]), analyse.load_rules(home()))
+    bill = store.get(bid)
+    n = cmp.counts()
+    console.rule(f"{bill['title'] if bill else bid}: {a['label']} → {b['label']}")
+    console.print(
+        f"{n['changed']} changed, [green]{n['added']} added[/], [red]{n['removed']} removed[/]"
+    )
+
+    labels_ = _labels()
+    for title, hits, style in (
+        ("Flags gained", cmp.gained, "green"),
+        ("Flags lost", cmp.lost, "red"),
+    ):
+        if hits:
+            console.print(f"\n[bold {style}]{title} ({len(hits)})[/]")
+            for h in hits:
+                console.print(
+                    f"  [{style}]{labels_.get(h.rule, (h.rule, 0))[0]}[/]: "
+                    f"[cyan]{h.ref}[/] {h.heading}"
+                )
+
+    for shown, c in enumerate(cmp.changes):
+        if limit and shown >= limit:
+            console.print(f"\n… {len(cmp.changes) - shown} more. Use --limit 0 to see all.")
+            break
+        console.print(f"\n[bold]{c.kind.upper()}[/] [cyan]{c.ref}[/] {c.heading}")
+        if c.kind == "changed":
+            parts = []
+            for tag, text in diff.words(c.old, c.new):
+                text = text.replace("[", r"\[")
+                parts.append(
+                    {"del": f"[red strike]{text}[/]", "ins": f"[green]{text}[/]"}.get(tag, text)
+                )
+            console.print("  " + " ".join(parts))
+        else:
+            body = (c.new or c.old)[:300].replace("[", r"\[")
+            console.print(f"  [dim]{body}{'…' if len(c.new or c.old) > 300 else ''}[/]")
+
+
+@app.command()
+def backfill(
+    since: Annotated[
+        str, typer.Option(help="Take bills created on or after this date (YYYY-MM-DD).")
+    ] = "2025-07-22",
+    limit: Annotated[int, typer.Option(help="Stop after this many bills (0 = no limit).")] = 0,
+):
+    """Store every bill (all versions) created since a date. Default: the 48th Parliament.
+
+    Safe to stop and run again: bills and versions already stored are skipped.
+    At one request a second, a Parliament takes about 20 to 40 minutes.
+    """
+    store, client, rules = _store(), _client(), analyse.load_rules(home())
+    floor = datetime.fromisoformat(since).replace(tzinfo=UTC)
+    todo: dict[str, tuple[str, str | None]] = {}
+    page = 0
+    while True:
+        with console.status(f"Reading feed page {page}…"):
+            items = client.feed(page)
+        for item in items:
+            if item.updated >= floor and store.get(item.id) is None:
+                todo[item.id] = (item.title, item.updated.astimezone(UTC).isoformat())
+        if not items or items[-1].updated < floor:
+            break
+        page += 1
+    # Bills stored before version history existed.
+    for bid in store.without_versions():
+        b = store.get(bid)
+        todo.setdefault(bid, (b["title"], b["updated"]))
+
+    items_ = list(todo.items())[: limit or None]
+    console.print(f"{len(items_)} bills to store.")
+    failed = 0
+    for bid, (title, created) in track(items_, description="Backfilling…", console=console):
+        try:
+            _process(store, client, rules, bid, title, created, store.get(bid))
+        except Exception as exc:  # noqa: BLE001 - one bad bill must not stop the run
+            failed += 1
+            console.print(f"[red]{bid}[/] {title}: {exc}")
+    console.print(f"Done. {len(items_) - failed} stored, {failed} failed.")

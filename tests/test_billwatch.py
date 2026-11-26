@@ -131,3 +131,89 @@ def test_parse_page_fields_progress_and_documents():
     ]
     assert "third-reps" in p.bill_doc
     assert p.em_doc.endswith("/EM.docx;x")
+
+
+def _chunks(pairs):
+    import hashlib
+
+    return [
+        {
+            "ref": r,
+            "heading": h,
+            "location": "",
+            "text": t,
+            "sha256": hashlib.sha256(f"{h}\n{t}".encode()).hexdigest(),
+        }
+        for r, h, t in pairs
+    ]
+
+
+def test_compare_finds_clause_changes_and_flag_changes():
+    from billwatch import diff
+
+    old = _chunks(
+        [
+            ("cl 1", "Short title", "This Act is the Example Act."),
+            ("cl 2", "Warrants", "A judge may issue a warrant."),
+            ("cl 3", "Repealed later", "Something."),
+        ]
+    )
+    new = _chunks(
+        [
+            ("cl 1", "Short title", "This Act is the Example Act."),
+            ("cl 2", "Warrants", "The Attorney-General may issue a warrant."),
+            ("cl 4", "Protection", "A person is not subject to civil or criminal liability."),
+        ]
+    )
+    cmp = diff.compare(old, new, analyse.load_rules())
+    assert {(c.ref, c.kind) for c in cmp.changes} == {
+        ("cl 2", "changed"),
+        ("cl 4", "added"),
+        ("cl 3", "removed"),
+    }
+    assert {(h.rule, h.ref) for h in cmp.gained} == {
+        ("non-judicial-warrant", "cl 2"),
+        ("immunity", "cl 4"),
+    }
+    assert cmp.lost == []
+
+
+def test_word_diff_marks_insertions_and_cuts_context():
+    from billwatch import diff
+
+    old = " ".join(f"w{i}" for i in range(40)) + " a judge"
+    new = " ".join(f"w{i}" for i in range(40)) + " the Attorney-General"
+    out = diff.words(old, new, context=3)
+    assert ("del", "a judge") in out and ("ins", "the Attorney-General") in out
+    assert "…" in out[0][1]
+
+
+def test_em_chunks_cut_at_headings():
+    paras = [
+        "Outline of the Bill",
+        "This Bill does things. " * 5,
+        "Clause 126",
+        "It limits a privilege.",
+    ]
+    chunks = clauses.em_chunks(paras)
+    assert [(c.ref, c.heading) for c in chunks] == [
+        ("EM para 1", "Outline of the Bill"),
+        ("EM para 3", "Clause 126"),
+    ]
+
+
+def test_versions_are_ordered_oldest_first():
+    links = [
+        "https://p/legislation/bills/r1_aspassed/toc_word/a.docx;x",
+        "https://p/legislation/bills/r1_first-reps/toc_word/a.docx;x",
+        "https://p/legislation/ems/r1_ems_9/upload_word/Supp%20EM.docx;x",
+        "https://p/legislation/bills/r1_third-reps/toc_word/a.docx;x",
+        "https://p/legislation/bills/r1_first-reps/toc_word/a.docx;x",
+    ]
+    got = [(v.kind, v.label) for v in aph._versions("r1", links)]
+    assert got == [
+        ("bill", "first-reps"),
+        ("bill", "third-reps"),
+        ("bill", "aspassed"),
+        ("em", "Supp EM"),
+    ]

@@ -250,3 +250,39 @@ def test_schedule_items_can_skip_numbers_but_inserted_sections_stay_inside():
         "Sch 1 item 79",
         "Sch 1 item 80",
     ]
+
+
+def test_parse_inquiry_senate_fields_and_bill_links():
+    page = """<html><head><meta content="Date referred: junk bId=r9999"></head><body>
+    <a href="Result?bId=r1111">Sidebar bill</a>
+    <p>Committee:</p><p>Legal and Constitutional Affairs Legislation Committee</p>
+    <p>Date referred:</p><p>26 November 2026</p>
+    <p>Submissions close:</p><p>06 January 2099</p>
+    <p>Reporting date:</p><p>01 March 2099</p>
+    <span>The Senate referred the <a href="Result?bId=r7574">Example Bill 2026</a></span>
+    <a href="Result?bId=s1507"> </a>
+    <p>Committee Secretariat contact:</p>
+    <p>Inquiry Status</p><p>Upload Submission</p></body></html>"""
+    url = "https://www.aph.gov.au/Parliamentary_Business/Committees/Senate/Legal/Example"
+    inq = aph.parse_inquiry("k", url, page)
+    assert inq.bills == ["r7574"]
+    assert (inq.referred, inq.closes, inq.reports) == ("2026-11-26", "2099-01-06", "2099-03-01")
+    assert inq.status == "Accepting Submissions (inferred)"
+    assert inq.chamber == "Senate"
+
+
+def test_parse_inquiry_joint_page_reads_dates_from_sentences():
+    page = """<body><h1>Inquiry into privacy</h1>
+    <p>Submissions are invited by 12 December 2099.</p>
+    <p>The Committee will present its final report by 31 March 2100.</p>
+    <p>Inquiry Status</p><p>Accepting Submissions</p></body>"""
+    url = (
+        "https://www.aph.gov.au/Parliamentary_Business/Committees/Joint/Public_Accounts_and_Audit/X"
+    )
+    inq = aph.parse_inquiry("k", url, page)
+    assert (inq.closes, inq.reports, inq.status) == (
+        "2099-12-12",
+        "2100-03-31",
+        "Accepting Submissions",
+    )
+    assert inq.committee == "Public Accounts and Audit"

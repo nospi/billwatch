@@ -58,9 +58,12 @@ def fetch(
             help="Also re-read every stored bill still before Parliament, for stage changes."
         ),
     ] = True,
+    inquiries: Annotated[
+        bool, typer.Option(help="Also refresh committee inquiries and submission deadlines.")
+    ] = True,
     limit: Annotated[int, typer.Option(help="Stop after this many bills (0 = no limit).")] = 0,
 ):
-    """Get new bills and stage changes from APH, download their text, and analyse them.
+    """Get new bills, stage changes and inquiry deadlines from APH, and analyse new text.
 
     The APH feed date is the date a bill was created, so the feed only shows new bills.
     Stage changes come from re-reading the page of each stored bill that is still active.
@@ -81,10 +84,6 @@ def fetch(
             if _active(known["status"]) and known["id"] not in todo:
                 todo[known["id"]] = (known["title"], known["updated"], known)
     items = list(todo.items())[: limit or None]
-    if not items:
-        console.print("Nothing to check.")
-        return
-
     changes = []
     for bill_id, (title, created, known) in track(
         items, description=f"Checking {len(items)} bills…", console=console
@@ -97,10 +96,97 @@ def fetch(
         if change:
             changes.append((bill_id, change))
 
+    if inquiries:
+        for bill_id, note in _refresh_inquiries(store, client):
+            changes.append((bill_id, note))
+
     if changes:
         _summary(store, changes)
     else:
-        console.print(f"Checked {len(items)} bills. No new bills and no stage changes.")
+        console.print(f"Checked {len(items)} bills. No new bills, stage changes or inquiries.")
+    _deadline_hint(store)
+
+
+def _refresh_inquiries(store, client, force: bool = False) -> list[tuple[str, str]]:
+    """Read the Current Inquiries list and the pages of new or still-open inquiries.
+
+    A page is read again at most once every 20 hours, and only while submissions may
+    still be open (dates and extensions change). Returns notes for linked stored bills.
+    """
+    with console.status("Reading committee inquiries…"):
+        listing = client.inquiries()
+    store.set_current_inquiries([k for k, _ in listing])
+    now = datetime.now(UTC)
+    today = now.date().isoformat()
+    todo = []
+    for key, title in listing:
+        known = store.inquiry(key)
+        stale = known is None or now - datetime.fromisoformat(known["checked"]) > timedelta(
+            hours=20
+        )
+        open_ = known is None or known["closes"] is None or known["closes"] >= today
+        open_ = open_ or "accepting" in (known["status"] or "").lower()
+        if force or known is None or (stale and open_):
+            todo.append((key, title, known))
+
+    titles = store.titles()
+    notes = []
+    for key, title, known in track(
+        todo, description=f"Checking {len(todo)} inquiries…", console=console
+    ):
+        try:
+            inq = client.inquiry(key)
+        except Exception as exc:  # noqa: BLE001 - one bad page must not stop the run
+            console.print(f"[red]inquiry {key}[/] {title}: {exc}")
+            continue
+        bills = list(inq.bills)
+        low = _fold(inq.title or title)
+        bills += [bid for bid, t in titles.items() if _fold(t) in low and bid not in bills]
+        row = {
+            **asdict(inq),
+            "title": inq.title or title,
+            "bills": bills,
+            "current": 1,
+            "first_seen": now.isoformat(),
+            "checked": now.isoformat(),
+        }
+        store.upsert_inquiry(row)
+        if inq.closes and inq.closes >= today and (known is None or known["closes"] != inq.closes):
+            for bid in bills:
+                if store.get(bid):
+                    store.mark_seen([bid], seen=False)
+                    notes.append((bid, f"inquiry: submissions close {_human(inq.closes)}"))
+    return notes
+
+
+def _fold(text: str) -> str:
+    """Lower case with straight quotes, for title matching (APH uses both kinds)."""
+    return text.lower().replace("\u2019", "'").replace("\u2018", "'")
+
+
+def _human(iso: str | None) -> str:
+    if not iso:
+        return "–"
+    return datetime.fromisoformat(iso).strftime("%-d %b %Y")
+
+
+def _days_left(iso: str | None) -> int | None:
+    if not iso:
+        return None
+    return (datetime.fromisoformat(iso).date() - datetime.now(UTC).date()).days
+
+
+def _deadline_hint(store) -> None:
+    soon = [
+        i
+        for i in store.inquiries()
+        if i["bills"] and (d := _days_left(i["closes"])) is not None and 0 <= d <= 14
+    ]
+    if soon:
+        console.print(
+            f"[bold yellow]{len(soon)} bill inquiries close for submissions in the next 14 days.[/]"
+            " Run [bold]billwatch deadlines[/]."
+        )
 
 
 def _active(status: str | None) -> bool:
@@ -339,6 +425,23 @@ def render(b: dict, per_rule: int = 4) -> str:
     if b["progress"]:
         out += ["## Progress", ""]
         out += [f"- {s['date']}: {s['event']} ({_short(s['chamber'])})" for s in b["progress"]]
+        out.append("")
+
+    inqs = _store().inquiries_for(b["id"])
+    if inqs:
+        out += ["## Committee inquiries", ""]
+        for i in sorted(inqs, key=lambda i: i["closes"] or "", reverse=True):
+            left = _days_left(i["closes"])
+            when = (
+                f"submissions close **{_human(i['closes'])}**"
+                + (f" ({left} days left)" if left is not None and left >= 0 else " (closed)")
+                if i["closes"]
+                else "no closing date published"
+            )
+            out.append(
+                f"- {i['committee']}: {when}; report due {_human(i['reports'])}. "
+                f"Status: {i['status'] or 'unknown'}. <{i['url']}>"
+            )
         out.append("")
 
     out += ["## Rights the government says this bill engages", ""]
@@ -610,3 +713,59 @@ def gained(
     console.print(
         f"Run [bold]billwatch diff <id> --from <first> --to <last>[/] for the text. {DISCLAIMER}"
     )
+
+
+@app.command()
+def deadlines(
+    all_: Annotated[
+        bool, typer.Option("--all", help="Include closed and topic inquiries.")
+    ] = False,
+    days: Annotated[int, typer.Option(help="Only deadlines in the next N days (0 = any).")] = 0,
+    refresh: Annotated[bool, typer.Option(help="Read the inquiry pages from APH first.")] = False,
+):
+    """Committee inquiries open for submissions, soonest first, with the linked bill's score.
+
+    By default: only inquiries into bills, with submissions still open.
+    """
+    store = _store()
+    if refresh:
+        _refresh_inquiries(store, _client(), force=True)
+    rows = []
+    for i in store.inquiries():
+        left = _days_left(i["closes"])
+        accepting = "accepting" in (i["status"] or "").lower()
+        is_open = (left is not None and left >= 0) or (left is None and accepting)
+        if not all_ and not (i["bills"] and is_open):
+            continue
+        if days and (left is None or left > days):
+            continue
+        rows.append((left if left is not None else 10_000, i))
+    rows.sort(key=lambda r: r[0])
+
+    table = Table(title=f"{len(rows)} inquiries", title_justify="left")
+    table.add_column("Submissions close", no_wrap=True)
+    table.add_column("Inquiry", ratio=3, overflow="fold")
+    table.add_column("Bill", no_wrap=True)
+    table.add_column("Score", justify="right")
+    table.add_column("Committee / status", ratio=2, overflow="fold")
+    for left, i in rows:
+        if i["closes"] is None:
+            when = "[dim]not published[/]"
+        elif left < 0:
+            when = f"[dim]{_human(i['closes'])} (closed)[/]"
+        else:
+            colour = "red" if left <= 7 else "yellow" if left <= 21 else "green"
+            when = f"[{colour}]{_human(i['closes'])}[/]\n[dim]{left} days left[/]"
+        scores = []
+        for bid in i["bills"]:
+            b = store.get(bid)
+            scores.append("?" if b is None or b["score"] is None else str(b["score"]))
+        table.add_row(
+            when,
+            f"{i['title']}\n[dim]{i['url']}[/]",
+            "\n".join(i["bills"]) or "–",
+            "\n".join(scores),
+            f"{i['committee']}\n[dim]{i['status']}[/]",
+        )
+    console.print(table)
+    console.print("Run [bold]billwatch show <bill>[/] for the flags before you write a submission.")

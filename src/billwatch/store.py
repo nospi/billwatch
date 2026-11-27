@@ -55,6 +55,23 @@ CREATE TABLE IF NOT EXISTS chunks (
     sha256      TEXT NOT NULL        -- of heading + text, to find changed clauses
 );
 CREATE INDEX IF NOT EXISTS chunks_version ON chunks(version_id, ord);
+
+-- Committee inquiries (from the APH Current Inquiries page).
+CREATE TABLE IF NOT EXISTS inquiries (
+    key         TEXT PRIMARY KEY,
+    title       TEXT NOT NULL,
+    url         TEXT,
+    committee   TEXT,
+    chamber     TEXT,
+    referred    TEXT,
+    closes      TEXT,           -- submissions close (ISO date)
+    reports     TEXT,           -- reporting date (ISO date)
+    status      TEXT,
+    bills       TEXT NOT NULL DEFAULT '[]',  -- JSON list of linked bill ids
+    current     INTEGER NOT NULL DEFAULT 1,  -- 0 when it leaves the Current Inquiries page
+    first_seen  TEXT NOT NULL,
+    checked     TEXT NOT NULL
+);
 """
 
 _JSON = ("progress", "hits", "rights")
@@ -145,6 +162,39 @@ class Store:
         )
         return [r[0] for r in rows]
 
+    def inquiry(self, key: str) -> dict | None:
+        row = self.db.execute("SELECT * FROM inquiries WHERE key = ?", (key,)).fetchone()
+        return _inq(row) if row else None
+
+    def upsert_inquiry(self, inq: dict) -> None:
+        inq = {**inq, "bills": json.dumps(inq["bills"])}
+        cols = ", ".join(inq)
+        marks = ", ".join(f":{k}" for k in inq)
+        updates = ", ".join(f"{k} = excluded.{k}" for k in inq if k not in ("key", "first_seen"))
+        with self.db:
+            self.db.execute(
+                f"INSERT INTO inquiries ({cols}) VALUES ({marks})"
+                f" ON CONFLICT(key) DO UPDATE SET {updates}",
+                inq,
+            )
+
+    def set_current_inquiries(self, keys: list[str]) -> None:
+        with self.db:
+            self.db.execute("UPDATE inquiries SET current = 0")
+            self.db.executemany(
+                "UPDATE inquiries SET current = 1 WHERE key = ?", [(k,) for k in keys]
+            )
+
+    def inquiries(self, current_only: bool = True) -> list[dict]:
+        sql = "SELECT * FROM inquiries" + (" WHERE current = 1" if current_only else "")
+        return [_inq(r) for r in self.db.execute(sql)]
+
+    def inquiries_for(self, bill_id: str) -> list[dict]:
+        return [i for i in self.inquiries(current_only=False) if bill_id in i["bills"]]
+
+    def titles(self) -> dict[str, str]:
+        return {r[0]: r[1] for r in self.db.execute("SELECT id, title FROM bills")}
+
     def all_versions(self) -> list[dict]:
         return [dict(r) for r in self.db.execute("SELECT * FROM versions ORDER BY id")]
 
@@ -169,6 +219,12 @@ class Store:
         )
         self.db.commit()
         return cur.rowcount
+
+
+def _inq(row: sqlite3.Row) -> dict:
+    d = dict(row)
+    d["bills"] = json.loads(d["bills"])
+    return d
 
 
 def _decode(row: sqlite3.Row) -> dict:

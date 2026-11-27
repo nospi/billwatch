@@ -34,6 +34,8 @@ FEED_URL = (
     "page={page};query=Dataset%3Abillhome;resCount=500"
 )
 PAGE_URL = "https://www.aph.gov.au/Parliamentary_Business/Bills_Legislation/Bills_Search_Results/Result?bId={id}"
+INQUIRIES_URL = "https://www.aph.gov.au/Parliamentary_Business/Committees/Current_Inquiries"
+INQUIRY_URL = "https://www.aph.gov.au/search/url/Inquiry/{key}"
 DELAY = 1.0  # seconds between requests to APH
 
 _ID = re.compile(r"billhome(?:%2F|/)([rs]\d+)")
@@ -79,6 +81,20 @@ class BillPage:
     versions: list[Version] = field(default_factory=list)  # every document, oldest bill text first
 
 
+@dataclass
+class Inquiry:
+    key: str  # APH inquiry key, e.g. "27521_27_"
+    title: str
+    url: str
+    committee: str
+    chamber: str  # "Senate", "House" or "Joint"
+    referred: str | None  # ISO dates
+    closes: str | None  # submissions close
+    reports: str | None  # reporting date
+    status: str  # e.g. "Accepting Submissions", "Submissions Closed"
+    bills: list[str] = field(default_factory=list)  # bill ids linked from the page
+
+
 class Client:
     def __init__(self, cache: Path, delay: float = DELAY):
         self.cache = cache
@@ -112,6 +128,7 @@ class Client:
                 raise error
             time.sleep(5 * 2**attempt)
         resp.raise_for_status()
+        self.last_url = str(resp.url)
         if b"WAF Block" in resp.content[:2000]:
             raise RuntimeError(f"APH firewall blocked the request: {url}")
         return resp.content
@@ -128,6 +145,14 @@ class Client:
     def feed(self, page: int = 0) -> list[FeedItem]:
         """One page of the feed (500 bills). Page 0 is the newest; higher pages go back in time."""
         return parse_feed(self.get(FEED_URL.format(page=page)))
+
+    def inquiries(self) -> list[tuple[str, str]]:
+        """(key, title) of every current committee inquiry."""
+        return parse_inquiry_list(self.get(INQUIRIES_URL).decode("utf-8", errors="ignore"))
+
+    def inquiry(self, key: str) -> Inquiry:
+        page = self.get(INQUIRY_URL.format(key=key)).decode("utf-8", errors="ignore")
+        return parse_inquiry(key, self.last_url, page)
 
     def page(self, bill_id: str) -> BillPage:
         url = PAGE_URL.format(id=bill_id)
@@ -251,3 +276,91 @@ def _between(lines: list[str], start: str, end: str) -> list[str]:
 
 def _text(fragment: str) -> str:
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", fragment))).strip()
+
+
+_INQ_LINK = re.compile(r"<a href='/search/url/Inquiry/([^']+)'>([^<]+)</a>")
+_MONTHS = "January February March April May June July August September October November December"
+_LONG_DATE = re.compile(rf"\b(\d{{1,2}}) ({'|'.join(_MONTHS.split())}) (\d{{4}})\b")
+_STATUS = re.compile(
+    r"^(accepting submissions|submissions closed|inquiry referred|report tabled|current|"
+    r"completed|inquiry completed|public hearings?.*|hearings? scheduled.*)$",
+    re.IGNORECASE,
+)
+_LABELS = {
+    "Committee:": "committee",
+    "Date referred:": "referred",
+    "Submissions close:": "closes",
+    "Reporting date:": "reports",
+}
+
+
+def parse_inquiry_list(page: str) -> list[tuple[str, str]]:
+    seen: dict[str, str] = {}
+    for key, title in _INQ_LINK.findall(page):
+        seen.setdefault(key, _text(title))
+    return list(seen.items())
+
+
+def parse_inquiry(key: str, url: str, page: str) -> Inquiry:
+    lines = _lines(page)
+    found: dict[str, str] = {}
+    status = ""
+    for i, line in enumerate(lines[:-1]):
+        if line in _LABELS and _LABELS[line] not in found:
+            found[_LABELS[line]] = lines[i + 1]
+        elif line.lower() == "inquiry status" and not status and _STATUS.match(lines[i + 1]):
+            status = lines[i + 1]
+
+    # Joint and House pages have no date fields; read the dates from sentences.
+    if "closes" not in found or "reports" not in found:
+        for line in lines:
+            low = line.lower()
+            if not _LONG_DATE.search(line) or len(line) > 400:
+                continue
+            if "submission" in low and "closes" not in found:
+                found["closes"] = line
+            elif (
+                "report" in low
+                and ("present" in low or "report by" in low)
+                and "reports" not in found
+            ):
+                found["reports"] = line
+
+    m = re.search(r"/Committees/(Senate|House|Joint)/([^/]+)/", url)
+    chamber = m.group(1) if m else ""
+    committee = found.get("committee") or ""
+    if not committee and chamber == "Joint":
+        committee = m.group(2).replace("_", " ")  # Joint URLs name the committee
+    elif not committee and chamber == "House":
+        committee = "House committee"  # House URLs name the inquiry, not the committee
+    titles = [t for h in re.findall(r"<h1[^>]*>(.*?)</h1>", page, re.DOTALL) if (t := _text(h))]
+    # Only bill links inside the inquiry details; sidebars link to other inquiries' bills.
+    body = page[max(page.find("<body"), 0) :]
+    start = max(body.find("Date referred"), body.find("Committee:"))
+    end = body.find("Secretariat", start) if start >= 0 else -1
+    details = body[start:end] if start >= 0 and end > start else body
+    # Count a bill link only if it has visible text (APH pages contain empty stray links).
+    links = re.findall(r"<a\s[^>]*bId=([rs]\d+)[^>]*>(.*?)</a>", details, re.DOTALL)
+    bills = list(dict.fromkeys(bid for bid, text in links if _text(text)))
+    closes = iso_date(found.get("closes"))
+    if not status and closes and closes >= datetime.now().date().isoformat():
+        status = "Accepting Submissions (inferred)"
+    return Inquiry(
+        key=key,
+        title=titles[0] if titles else "",
+        url=url,
+        committee=committee,
+        chamber=chamber,
+        referred=iso_date(found.get("referred")),
+        closes=closes,
+        reports=iso_date(found.get("reports")),
+        status=status,
+        bills=bills,
+    )
+
+
+def iso_date(text: str | None) -> str | None:
+    """First long date in the text, as ISO: "15 January 2027" -> "2027-01-15"."""
+    if not text or not (m := _LONG_DATE.search(text)):
+        return None
+    return datetime.strptime(" ".join(m.groups()), "%d %B %Y").date().isoformat()

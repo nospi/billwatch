@@ -211,7 +211,8 @@ def _fold(text: str) -> str:
 def _human(iso: str | None) -> str:
     if not iso:
         return "–"
-    return datetime.fromisoformat(iso).strftime("%-d %b %Y")
+    d = datetime.fromisoformat(iso)
+    return f"{d.day} {d:%b %Y}"  # no "%-d": it does not work on Windows
 
 
 def _days_left(iso: str | None) -> int | None:

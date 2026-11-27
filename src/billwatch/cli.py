@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 from dataclasses import asdict
@@ -27,6 +28,35 @@ app = typer.Typer(
 console = Console()
 
 DISCLAIMER = "Flags are reasons to read a clause. They are not legal conclusions."
+
+
+def _emit(obj) -> None:
+    """Print JSON to stdout (never through rich, so agents can parse it)."""
+    print(json.dumps(obj, indent=2, ensure_ascii=False, default=str))
+
+
+def _json_mode() -> None:
+    """Send progress bars and messages to stderr so stdout holds only JSON."""
+    global console
+    console = Console(stderr=True)
+
+
+def _bill_summary(b: dict) -> dict:
+    stage = b["progress"][-1] if b["progress"] else None
+    return {
+        "id": b["id"],
+        "title": b["title"],
+        "type": b["type"],
+        "sponsor_or_portfolio": b["who"],
+        "originating_house": b["house"],
+        "status": b["status"],
+        "score": b["score"],
+        "unread": not b["seen"],
+        "latest_stage": stage,
+        "last_activity": b["activity"],
+        "flags": sorted({h["rule"] for h in b["hits"] or []}),
+        "url": b["url"],
+    }
 
 
 def home() -> Path:
@@ -62,12 +92,17 @@ def fetch(
         bool, typer.Option(help="Also refresh committee inquiries and submission deadlines.")
     ] = True,
     limit: Annotated[int, typer.Option(help="Stop after this many bills (0 = no limit).")] = 0,
+    json_: Annotated[
+        bool, typer.Option("--json", help="JSON output for agents and scripts.")
+    ] = False,
 ):
     """Get new bills, stage changes and inquiry deadlines from APH, and analyse new text.
 
     The APH feed date is the date a bill was created, so the feed only shows new bills.
     Stage changes come from re-reading the page of each stored bill that is still active.
     """
+    if json_:
+        _json_mode()
     store, client, rules = _store(), _client(), analyse.load_rules(home())
     with console.status("Reading the APH bills feed…"):
         feed = client.feed()
@@ -100,6 +135,15 @@ def fetch(
         for bill_id, note in _refresh_inquiries(store, client):
             changes.append((bill_id, note))
 
+    if json_:
+        _emit(
+            {
+                "checked_bills": len(items),
+                "changes": [{**_bill_summary(store.get(i)), "change": c} for i, c in changes],
+                "deadlines_next_14_days": [_inquiry_json(store, i) for i in _soon(store)],
+            }
+        )
+        return
     if changes:
         _summary(store, changes)
     else:
@@ -176,12 +220,37 @@ def _days_left(iso: str | None) -> int | None:
     return (datetime.fromisoformat(iso).date() - datetime.now(UTC).date()).days
 
 
-def _deadline_hint(store) -> None:
-    soon = [
+def _soon(store, days: int = 14) -> list[dict]:
+    return [
         i
         for i in store.inquiries()
-        if i["bills"] and (d := _days_left(i["closes"])) is not None and 0 <= d <= 14
+        if i["bills"] and (d := _days_left(i["closes"])) is not None and 0 <= d <= days
     ]
+
+
+def _inquiry_json(store, i: dict) -> dict:
+    bills = []
+    for bid in i["bills"]:
+        b = store.get(bid)
+        bills.append(
+            {"id": bid, "title": b["title"] if b else None, "score": b["score"] if b else None}
+        )
+    return {
+        "title": i["title"],
+        "url": i["url"],
+        "committee": i["committee"],
+        "chamber": i["chamber"],
+        "status": i["status"],
+        "referred": i["referred"],
+        "submissions_close": i["closes"],
+        "days_left": _days_left(i["closes"]),
+        "reporting_date": i["reports"],
+        "bills": bills,
+    }
+
+
+def _deadline_hint(store) -> None:
+    soon = _soon(store)
     if soon:
         console.print(
             f"[bold yellow]{len(soon)} bill inquiries close for submissions in the next 14 days.[/]"
@@ -337,6 +406,9 @@ def list_(
         str | None, typer.Option(help="Only bills with this rule id (see `billwatch rules`).")
     ] = None,
     limit: Annotated[int, typer.Option(help="Show at most this many rows.")] = 40,
+    json_: Annotated[
+        bool, typer.Option("--json", help="JSON output for agents and scripts.")
+    ] = False,
 ):
     """List stored bills, highest score first."""
     since = (datetime.now(UTC) - timedelta(days=days)).isoformat() if days else None
@@ -348,6 +420,9 @@ def list_(
     ]
     bills.sort(key=lambda b: b["activity"] or b["updated"] or "", reverse=True)
     bills.sort(key=lambda b: -(b["score"] or 0))
+    if json_:
+        _emit({"count": len(bills), "bills": [_bill_summary(b) for b in bills[:limit]]})
+        return
     table = _table(f"{len(bills)} bills" + (f" (showing {limit})" if len(bills) > limit else ""))
     for b in bills[:limit]:
         _row(table, b)
@@ -401,17 +476,63 @@ def show(
         bool, typer.Option("--markdown", help="Print raw Markdown (to paste or save).")
     ] = False,
     per_rule: Annotated[int, typer.Option(help="Clauses to quote per flag.")] = 4,
+    json_: Annotated[
+        bool, typer.Option("--json", help="JSON output for agents and scripts.")
+    ] = False,
 ):
-    """Show one bill: progress, the rights the EM says it limits, and every flag with its clause."""
+    """Show one bill: progress, inquiries, the rights the EM says it limits, and every flag.
+
+    Marks the bill as read, except with --json (an agent should run `read` after it reports).
+    """
     store = _store()
     b = store.get(_bill_id(bill_id))
     if not b:
         raise typer.BadParameter(
             f"{bill_id} is not stored. Run `billwatch fetch` or `billwatch add {bill_id}`."
         )
+    if json_:
+        _emit(_bill_json(store, b))
+        return
     text = render(b, per_rule)
     console.print(text if markdown else Markdown(text), soft_wrap=markdown)
     store.mark_seen([b["id"]])
+
+
+def _bill_json(store, b: dict) -> dict:
+    rules = {r.id: r for r in analyse.load_rules(home())}
+
+    def order(h):
+        rule = rules.get(h["rule"])
+        return (-(rule.weight if rule else 0), h["rule"], _rank(h, rule))
+
+    flags = []
+    for h in sorted(b["hits"] or [], key=order):
+        rule = rules.get(h["rule"])
+        flags.append(
+            {
+                "rule": h["rule"],
+                "label": rule.label if rule else h["rule"],
+                "why": rule.why if rule else "",
+                "weight": rule.weight if rule else 0,
+                "ref": h["ref"],
+                "heading": h["heading"],
+                "location": h["location"],
+                "quote": h["snippet"],
+            }
+        )
+    return {
+        **_bill_summary(b),
+        "summary": b["summary"],
+        "progress": b["progress"],
+        "inquiries": [_inquiry_json(store, i) for i in store.inquiries_for(b["id"])],
+        "rights_in_statement_of_compatibility": b["rights"],
+        "flags": flags,
+        "versions": [
+            {"kind": v["kind"], "label": v["label"], "fetched": v["fetched"], "url": v["url"]}
+            for v in store.versions(b["id"])
+        ],
+        "disclaimer": DISCLAIMER,
+    }
 
 
 def render(b: dict, per_rule: int = 4) -> str:
@@ -567,6 +688,9 @@ def diff_(
     old: Annotated[str | None, typer.Option("--from", help="Older version label.")] = None,
     new: Annotated[str | None, typer.Option("--to", help="Newer version label.")] = None,
     limit: Annotated[int, typer.Option(help="Changed clauses to print in full (0 = all).")] = 15,
+    json_: Annotated[
+        bool, typer.Option("--json", help="JSON output for agents and scripts.")
+    ] = False,
 ):
     """Compare two versions of a bill's text: flags gained or lost, then clause changes."""
     store = _store()
@@ -587,6 +711,21 @@ def diff_(
 
     cmp = diff.compare(store.chunks(a["id"]), store.chunks(b["id"]), analyse.load_rules(home()))
     bill = store.get(bid)
+    if json_:
+        _emit(
+            {
+                "bill": bid,
+                "title": bill["title"] if bill else None,
+                "from": a["label"],
+                "to": b["label"],
+                "counts": cmp.counts(),
+                "flags_gained": [_hit_json(h) for h in cmp.gained],
+                "flags_lost": [_hit_json(h) for h in cmp.lost],
+                "changes": [asdict(c) for c in cmp.changes],
+                "disclaimer": DISCLAIMER,
+            }
+        )
+        return
     n = cmp.counts()
     console.rule(f"{bill['title'] if bill else bid}: {a['label']} → {b['label']}")
     console.print(
@@ -622,6 +761,18 @@ def diff_(
         else:
             body = (c.new or c.old)[:300].replace("[", r"\[")
             console.print(f"  [dim]{body}{'…' if len(c.new or c.old) > 300 else ''}[/]")
+
+
+def _hit_json(h: analyse.Hit) -> dict:
+    labels = _labels()
+    return {
+        "rule": h.rule,
+        "label": labels.get(h.rule, (h.rule, 0))[0],
+        "ref": h.ref,
+        "heading": h.heading,
+        "location": h.location,
+        "quote": h.snippet,
+    }
 
 
 @app.command()
@@ -681,6 +832,9 @@ def reindex():
 @app.command()
 def gained(
     limit: Annotated[int, typer.Option(help="Show at most this many bills.")] = 30,
+    json_: Annotated[
+        bool, typer.Option("--json", help="JSON output for agents and scripts.")
+    ] = False,
 ):
     """Bills that gained flags between the text as introduced and the latest text.
 
@@ -695,6 +849,23 @@ def gained(
         if cmp.gained:
             rows.append((store.get(bid), vs[0]["label"], vs[-1]["label"], cmp.gained))
     rows.sort(key=lambda r: (-len({h.rule for h in r[3]}), -len(r[3])))
+    if json_:
+        _emit(
+            {
+                "amended_bills": len(store.amended()),
+                "bills": [
+                    {
+                        **_bill_summary(b),
+                        "from": f,
+                        "to": t,
+                        "flags_gained": [_hit_json(h) for h in hits],
+                    }
+                    for b, f, t, hits in rows[:limit]
+                ],
+                "disclaimer": DISCLAIMER,
+            }
+        )
+        return
 
     table = Table(
         title=f"{len(rows)} of {len(store.amended())} amended bills gained flags",
@@ -722,11 +893,16 @@ def deadlines(
     ] = False,
     days: Annotated[int, typer.Option(help="Only deadlines in the next N days (0 = any).")] = 0,
     refresh: Annotated[bool, typer.Option(help="Read the inquiry pages from APH first.")] = False,
+    json_: Annotated[
+        bool, typer.Option("--json", help="JSON output for agents and scripts.")
+    ] = False,
 ):
     """Committee inquiries open for submissions, soonest first, with the linked bill's score.
 
     By default: only inquiries into bills, with submissions still open.
     """
+    if json_:
+        _json_mode()
     store = _store()
     if refresh:
         _refresh_inquiries(store, _client(), force=True)
@@ -741,6 +917,9 @@ def deadlines(
             continue
         rows.append((left if left is not None else 10_000, i))
     rows.sort(key=lambda r: r[0])
+    if json_:
+        _emit({"count": len(rows), "inquiries": [_inquiry_json(store, i) for _, i in rows]})
+        return
 
     table = Table(title=f"{len(rows)} inquiries", title_justify="left")
     table.add_column("Submissions close", no_wrap=True)

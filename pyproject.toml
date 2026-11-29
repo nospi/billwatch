@@ -1,8 +1,10 @@
 [project]
 name = "billwatch"
 version = "0.1.0"
-description = "Add your description here"
+description = "Watch bills in the Parliament of Australia: flag coercive powers with clause citations, track versions and committee submission deadlines."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
     { name = "Jerad Wooldridge", email = "19985451+nospi@users.noreply.github.com" }
 ]
@@ -13,6 +15,9 @@ dependencies = [
     "rich>=15.0.0",
     "typer>=0.29.3",
 ]
+
+[project.urls]
+Repository = "https://github.com/nospi/billwatch"
 
 [project.scripts]
 billwatch = "billwatch:main"

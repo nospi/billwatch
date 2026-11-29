@@ -28,9 +28,12 @@ You need a computer with Linux, macOS or Windows, and an internet connection.
     - Linux or macOS: open a terminal and type `curl -LsSf https://astral.sh/uv/install.sh | sh`
     - Windows: open PowerShell and type `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`
 2. Close the terminal and open it again.
-3. Unzip the billwatch folder. In the terminal, go into that folder (for example `cd Downloads/billwatch`).
-4. Type `uv tool install .` (note the full stop at the end).
-5. Type `billwatch --help`. If you see a list of commands, the install is correct.
+3. Type `uv tool install git+https://github.com/nospi/billwatch`
+4. Type `billwatch --help`. If you see a list of commands, the install is correct.
+
+If you have the billwatch folder as a zip file, you can install from it: unzip it, go into the folder in the terminal (for example `cd Downloads/billwatch`), and type `uv tool install .` (note the full stop at the end).
+
+To update billwatch later, type `uv tool upgrade billwatch`.
 
 ## First run
 
@@ -136,3 +139,7 @@ billwatch sends no data about you anywhere. It only downloads public pages and d
 | `billwatch reindex` | Divides all stored documents into clauses again, after a program update. |
 
 Add `--help` to any command to see all its options.
+
+## Licence and source
+
+billwatch is free software under the MIT licence (see `LICENSE`). The source code is at <https://github.com/nospi/billwatch>. Reports of problems and improvements to the rules are welcome there.

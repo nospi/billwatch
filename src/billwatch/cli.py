@@ -287,12 +287,12 @@ def _process(store, client, rules, bill_id, title, updated, known) -> str | None
     }
 
     new_docs = known is None or (known["bill_doc"], known["em_doc"]) != (page.bill_doc, page.em_doc)
-    if new_docs or known.get("analysed") is None:
-        bill.update(_analyse_docs(client, rules, page.bill_doc, page.em_doc))
 
     store.upsert(bill)
     had_versions = bool(store.versions(bill_id))
     new_texts = _sync_versions(store, client, rules, page)
+    if new_docs or known.get("analysed") is None:
+        store.upsert({**bill, **_analyse_stored(store, rules, page.bill_doc, page.em_doc)})
 
     change = None
     if known is None:
@@ -367,18 +367,35 @@ def _activity(progress: list[dict]) -> str | None:
     return max(dates) if dates else None
 
 
-def _analyse_docs(client, rules, bill_doc, em_doc) -> dict:
+def _analyse_stored(store, rules, bill_doc, em_doc) -> dict:
+    """Analyse a bill from the clauses stored in the database (no download, no cache).
+
+    The database alone is enough, so a copy seeded from a snapshot can re-run the rules.
+    """
     hits, rights = [], None
-    if bill_doc:
-        hits = analyse.flag(clauses.split(docx.paragraphs(client.download(bill_doc))), rules)
-    if em_doc:
-        rights = analyse.rights(docx.paragraphs(client.download(em_doc)))
+    bill_v = store.version(bill_doc) if bill_doc else None
+    em_v = store.version(em_doc) if em_doc else None
+    if bill_v:
+        hits = analyse.flag(diff._clauses(store.chunks(bill_v["id"])), rules)
+    if em_v:
+        rights = analyse.rights(_em_paragraphs(store.chunks(em_v["id"])))
     return {
         "hits": analyse.as_dicts(hits),
         "rights": analyse.as_dicts(rights) if rights is not None else None,
         "score": analyse.score(hits, rules, rights),
-        "analysed": datetime.now(UTC).isoformat() if bill_doc else None,
+        "analysed": datetime.now(UTC).isoformat() if bill_v else None,
     }
+
+
+def _em_paragraphs(chunks: list[dict]) -> list[str]:
+    """EM chunks back to a paragraph list: each new heading, then the chunk text."""
+    out, last = [], None
+    for c in chunks:
+        if c["heading"] and c["heading"] != last:
+            out.append(c["heading"])
+            last = c["heading"]
+        out.append(c["text"])
+    return out
 
 
 def _summary(store, changes):
@@ -637,8 +654,8 @@ def analyse_(
     bill_ids: Annotated[list[str] | None, typer.Argument(help="Bill ids. Omit with --all.")] = None,
     all_: Annotated[bool, typer.Option("--all", help="Re-analyse every stored bill.")] = False,
 ):
-    """Re-run the rules on stored bills (for example after you edit rules.yaml). Uses the cache."""
-    store, client, rules = _store(), _client(), analyse.load_rules(home())
+    """Re-run the rules on stored bills (for example after you edit rules.yaml). Offline."""
+    store, rules = _store(), analyse.load_rules(home())
     ids = store.all_ids() if all_ else [_bill_id(i) for i in bill_ids or []]
     if not ids:
         raise typer.BadParameter("Give bill ids or --all.")
@@ -650,7 +667,7 @@ def analyse_(
                     "id": bid,
                     "title": b["title"],
                     "first_seen": b["first_seen"],
-                    **_analyse_docs(client, rules, b["bill_doc"], b["em_doc"]),
+                    **_analyse_stored(store, rules, b["bill_doc"], b["em_doc"]),
                 }
             )
     console.print(f"Analysed {len(ids)} bills.")
@@ -949,3 +966,121 @@ def deadlines(
         )
     console.print(table)
     console.print("Run [bold]billwatch show <bill>[/] for the flags before you write a submission.")
+
+
+# ------------------------------------------------------------------ snapshots
+
+SNAPSHOT_URL = "https://github.com/nospi/billwatch/releases/latest/download/billwatch.db.gz"
+
+
+@app.command()
+def snapshot(
+    out: Annotated[Path, typer.Option(help="Folder for the snapshot files.")] = Path("dist"),
+):
+    """Write a compressed copy of the database, with a SHA-256 file and a manifest.
+
+    Publish the three files as a GitHub release so new users can `seed` from them.
+    """
+    import gzip
+    import shutil
+    import sqlite3
+
+    out.mkdir(parents=True, exist_ok=True)
+    raw = out / "billwatch.db"
+    raw.unlink(missing_ok=True)
+    src = sqlite3.connect(home() / "billwatch.db")
+    src.execute("VACUUM INTO ?", (str(raw),))  # a clean, consistent copy
+    src.close()
+    gz = out / "billwatch.db.gz"
+    with raw.open("rb") as f_in, gzip.open(gz, "wb", compresslevel=9) as f_out:
+        shutil.copyfileobj(f_in, f_out)
+    raw.unlink()
+    digest = hashlib.sha256(gz.read_bytes()).hexdigest()
+    (out / "billwatch.db.gz.sha256").write_text(f"{digest}  billwatch.db.gz\n")
+
+    store = _store()
+    q = store.db.execute
+    manifest = {
+        "created": datetime.now(UTC).isoformat(timespec="seconds"),
+        "bills": q("SELECT COUNT(*) FROM bills").fetchone()[0],
+        "versions": q("SELECT COUNT(*) FROM versions").fetchone()[0],
+        "chunks": q("SELECT COUNT(*) FROM chunks").fetchone()[0],
+        "inquiries": q("SELECT COUNT(*) FROM inquiries").fetchone()[0],
+        "latest_activity": q("SELECT MAX(activity) FROM bills").fetchone()[0],
+        "sha256": digest,
+        "attribution": "Bill text and explanatory memoranda: Parliament of Australia website, "
+        "CC BY-NC-ND 4.0. Copied unchanged for non-commercial use.",
+    }
+    (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    size = gz.stat().st_size / 1e6
+    console.print(f"Wrote {gz} ({size:.1f} MB), {gz}.sha256 and {out / 'manifest.json'}.")
+    console.print(json.dumps({k: v for k, v in manifest.items() if k != "attribution"}))
+
+
+@app.command()
+def seed(
+    url: Annotated[
+        str,
+        typer.Option(
+            help="Snapshot URL (.db.gz). A .sha256 file must be next to it.",
+            envvar="BILLWATCH_SEED_URL",
+        ),
+    ] = SNAPSHOT_URL,
+    force: Annotated[bool, typer.Option(help="Replace a database that already has bills.")] = False,
+    if_empty: Annotated[
+        bool, typer.Option("--if-empty", help="Do nothing (exit 0) if the database has bills.")
+    ] = False,
+):
+    """Start from a published snapshot of the database, not from an empty one.
+
+    Downloads from GitHub (not from APH), checks the SHA-256, and installs it. Then run
+    `billwatch fetch` to get what changed after the snapshot.
+    """
+    import gzip
+    import sqlite3
+
+    import httpx
+
+    db = home() / "billwatch.db"
+    if db.exists() and not force:
+        n = sqlite3.connect(db).execute("SELECT COUNT(*) FROM bills").fetchone()[0]
+        if n:
+            if if_empty:
+                raise typer.Exit(0)
+            console.print(f"{db} already has {n} bills. Use --force to replace it.")
+            raise typer.Exit(1)
+
+    with httpx.Client(follow_redirects=True, timeout=300) as http:
+        with console.status("Downloading the checksum…"):
+            sha = http.get(url + ".sha256")
+            sha.raise_for_status()
+        expected = sha.text.split()[0].strip().lower()
+        with console.status(f"Downloading the snapshot from {url}…"):
+            resp = http.get(url)
+            resp.raise_for_status()
+    actual = hashlib.sha256(resp.content).hexdigest()
+    if actual != expected:
+        console.print(
+            f"[red]Checksum mismatch.[/] Expected {expected}, got {actual}. Not installed."
+        )
+        raise typer.Exit(1)
+
+    db.parent.mkdir(parents=True, exist_ok=True)
+    tmp = db.with_suffix(".seeding")
+    tmp.write_bytes(gzip.decompress(resp.content))
+    check = sqlite3.connect(tmp)
+    ok = check.execute("PRAGMA quick_check").fetchone()[0]
+    check.execute("UPDATE bills SET seen = 1")  # only changes after the snapshot show as unread
+    check.commit()
+    check.close()
+    if ok != "ok":
+        tmp.unlink()
+        console.print(f"[red]The snapshot failed its integrity check ({ok}). Not installed.[/]")
+        raise typer.Exit(1)
+    tmp.replace(db)
+    store = _store()  # applies any schema migrations
+    n = store.db.execute("SELECT COUNT(*), MAX(activity) FROM bills").fetchone()
+    console.print(
+        f"Installed a snapshot with {n[0]} bills (latest activity {n[1]}). "
+        "Run [bold]billwatch fetch[/] to get what changed since."
+    )

@@ -6,6 +6,12 @@ You are helping a person watch bills in the Parliament of Australia with the `bi
 
 Your job is to **surface and cite**: tell the person which bills, clauses, changes and deadlines need their attention, and point to the exact text. The person reads the clauses and decides what they mean.
 
+## Where you run
+
+Run only on the computer or VPS where billwatch runs, and never with shell access on a computer that holds client files or other sensitive work (see `docs/self-hosting.md`). If you find that you are on a computer with sensitive files, tell the person and suggest the separate setup before you continue.
+
+With Docker, put `docker compose run --rm` before each `billwatch` command in this file, and run it in the billwatch folder.
+
 ## Rules you must follow
 
 1. **Cite only what the tool gives you.** Every claim about a bill must come from billwatch output: a clause `ref` (for example `cl 126` or `Sch 2 item 1`), its `heading`, and its `quote`. Never invent or guess a clause number, a date or a quote.
@@ -24,7 +30,7 @@ billwatch --help                 # the tool is installed
 billwatch list --days 0 --limit 1 --json   # {"count": 0, ...} means no data yet
 ```
 
-If there is no data, run `billwatch fetch --json` (about 5 minutes). Tell the person that `billwatch backfill` stores the full current Parliament (about 45 minutes) and ask before you run it.
+If there is no data, run `billwatch seed` (downloads the latest snapshot from GitHub, about 25 MB), then `billwatch fetch --json`. Do not run `backfill` unless the person asks: it sends about 1,000 requests to the Parliament website.
 
 ## Commands for agents
 

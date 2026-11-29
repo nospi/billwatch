@@ -21,6 +21,10 @@ On-demand CLI that watches Commonwealth bills (APH), flags coercive powers with 
 - `src/billwatch/cli.py`: Typer commands. Every command an agent uses has `--json` (stdout only; progress to stderr).
 - `src/billwatch/diff.py`: clause-by-clause comparison of versions, flags gained/lost.
 - `scripts/build_pdf.py`: renders `README.md` to the user PDF. Change the README, never the PDF.
+- `Dockerfile`, `docker-compose.yml`, `docker/entrypoint.sh`: hardened container (non-root, read-only, no capabilities, no ports); seeds an empty volume with `seed --if-empty`. Keep these restrictions.
+- `docs/self-hosting.md`: security advice and VPS / home-server steps. User-facing security advice lives here and in the README "Security" section.
+- `.github/workflows/release.yml`: on a GitHub release, builds the image for amd64 and arm64 and pushes `ghcr.io/nospi/billwatch`.
+- Snapshots: `billwatch snapshot` -> attach `billwatch.db.gz`, `.sha256` and `manifest.json` to the release; `seed` downloads `releases/latest/download/billwatch.db.gz`.
 - `AGENTS.md`: instructions for agents that use the tool. Update it when a command or JSON field changes.
 
 ## Conventions

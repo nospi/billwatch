@@ -1,0 +1,43 @@
+# billwatch with Docker Compose.
+#
+#   docker compose run --rm billwatch deadlines        # run any billwatch command
+#   docker compose run --rm billwatch show r7454
+#   docker compose --profile auto up -d                # keep fetching every 24 hours
+#
+# Data lives in the named volume "billwatch-data", so it survives restarts and upgrades.
+# On the first run the container seeds the volume from the latest published snapshot
+# (about 25 MB from GitHub), so you start with the current Parliament.
+#
+# Security: run this on a machine (or VPS) that does NOT hold sensitive work, such as
+# client files. See docs/self-hosting.md. The container runs as a non-root user with a
+# read-only filesystem, no Linux capabilities, no privilege escalation and no open ports.
+
+x-billwatch: &billwatch
+  image: ghcr.io/nospi/billwatch:latest
+  build: .
+  volumes:
+    - billwatch-data:/data
+  environment:
+    BILLWATCH_SEED: "1"              # set to "0" to start with an empty database
+    BILLWATCH_INTERVAL_HOURS: "24"   # for the watch service
+  read_only: true
+  tmpfs:
+    - /tmp:size=64m
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+  mem_limit: 512m
+  pids_limit: 128
+
+services:
+  billwatch:
+    <<: *billwatch
+
+  watch:
+    <<: *billwatch
+    profiles: [auto]
+    command: ["watch"]
+    restart: unless-stopped
+
+volumes:
+  billwatch-data:

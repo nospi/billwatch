@@ -20,9 +20,45 @@ The government publishes all of this information, but it does not give you a sim
 
 > **A flag is a reason to read a clause. It is not a legal opinion.** billwatch finds words and patterns. It does not decide whether a bill is good or bad. A person must read the clause and decide.
 
-## Install
+## Three ways to use billwatch
 
-You need a computer with Linux, macOS or Windows, and an internet connection.
+| You are | Use | What you need |
+|---|---|---|
+| Anyone who wants to read the reports | The public billwatch website | A web browser. **The website is planned and not live yet.** |
+| Technical, and you want your own copy | Docker on a separate computer or a cheap VPS | See "Install with Docker" below and `docs/self-hosting.md`. |
+| A developer working on billwatch | A direct install | See "Direct install" below. |
+
+## Security: where to run billwatch
+
+> **Do not install billwatch, or any tool you do not need, on a computer that holds sensitive work:** client files, privileged legal material, sources or confidential correspondence.
+
+Any program you run can read everything your user account can read. This includes billwatch, the software it depends on, and AI assistants that can run commands. billwatch is open source, connects only to aph.gov.au and github.com, and stores only public parliamentary data. That makes it low risk, but not zero risk.
+
+- If you only want to read the reports, use the public website (when it is available). You install nothing.
+- If you want your own copy, run it on a cheap VPS or a separate computer that holds no sensitive work. The guide `docs/self-hosting.md` gives the steps.
+- If you use an AI assistant with billwatch, run the assistant on that same separate computer or VPS. Do not give an assistant shell access on a computer with client files.
+
+## Install with Docker (recommended for your own copy)
+
+You need Docker on a computer or VPS that holds no sensitive work (see above).
+
+```bash
+git clone https://github.com/nospi/billwatch.git
+cd billwatch
+docker compose run --rm billwatch deadlines
+```
+
+On the first run, the container downloads the latest published snapshot of the database (about 25 MB, checked with SHA-256). You start with every bill of the current Parliament. Your data is kept in a Docker volume called `billwatch-data`, so it survives restarts and upgrades.
+
+Run any command with `docker compose run --rm billwatch <command>`, for example `docker compose run --rm billwatch show r7454`.
+
+To keep billwatch up to date automatically (a fetch every 24 hours), type `docker compose --profile auto up -d`.
+
+The container runs without root rights, with a read-only filesystem and no open ports. `docs/self-hosting.md` explains the settings and how to run billwatch on a VPS.
+
+## Direct install
+
+Use this only on a computer that holds no sensitive work, for example to develop billwatch.
 
 1. Install `uv`, a small tool that installs Python programs.
     - Linux or macOS: open a terminal and type `curl -LsSf https://astral.sh/uv/install.sh | sh`
@@ -30,8 +66,7 @@ You need a computer with Linux, macOS or Windows, and an internet connection.
 2. Close the terminal and open it again.
 3. Type `uv tool install git+https://github.com/nospi/billwatch`
 4. Type `billwatch --help`. If you see a list of commands, the install is correct.
-
-If you have the billwatch folder as a zip file, you can install from it: unzip it, go into the folder in the terminal (for example `cd Downloads/billwatch`), and type `uv tool install .` (note the full stop at the end).
+5. Type `billwatch seed` to start from the latest snapshot, not from an empty database.
 
 To update billwatch later, type `uv tool upgrade billwatch`.
 
@@ -43,9 +78,11 @@ Type:
 billwatch fetch
 ```
 
-The first run takes the bills from the last 30 days, and all current committee inquiries. It takes about 5 minutes. billwatch waits 1 second between requests so that it does not put load on the Parliament website.
+With Docker, type `docker compose run --rm billwatch fetch`. In the examples below, put `docker compose run --rm` before each `billwatch` command.
 
-If you want the full history of the current Parliament (about 300 bills, from July 2025), type `billwatch backfill`. This takes about 45 minutes. You can stop it with Ctrl+C and start it again later. It continues from where it stopped.
+`fetch` gets what changed after the snapshot: new bills, stage changes and committee inquiries. It takes a few minutes. billwatch waits 1 second between requests so that it does not put load on the Parliament website.
+
+If you did not seed from a snapshot, the first `fetch` takes the bills from the last 30 days. For the full history of the current Parliament (about 300 bills, from July 2025), type `billwatch backfill`. This takes about 45 minutes. You can stop it with Ctrl+C and start it again later.
 
 ## A weekly routine
 
@@ -89,7 +126,7 @@ Example: the Online Safety Amendment (Strengthening Enforcement for the Social M
 
 billwatch can give all its output as JSON, which AI assistants can read. Add `--json` to `fetch`, `list`, `show`, `diff`, `gained` or `deadlines`.
 
-The file `AGENTS.md` in the billwatch folder tells an AI assistant (for example Claude Code, Codex or Cursor) how to use billwatch: which commands to run, what the fields mean, and the rules it must follow. If you use one of these tools, open it in the billwatch folder and ask, for example, "What bills should I know about this week?" or "Which inquiries close this month, and what powers do those bills contain?"
+The file `AGENTS.md` in the billwatch folder tells an AI assistant (for example Claude Code, Codex or Cursor) how to use billwatch: which commands to run, what the fields mean, and the rules it must follow. Run the assistant on the same separate computer or VPS as billwatch (see "Security" above). Then open it in the billwatch folder and ask, for example, "What bills should I know about this week?" or "Which inquiries close this month, and what powers do those bills contain?"
 
 ## Change the rules
 
@@ -103,12 +140,12 @@ To change them:
 
 ## Your data
 
-billwatch keeps everything on your computer, in one folder:
+With Docker, everything is in the Docker volume `billwatch-data`. With a direct install, billwatch keeps everything in one folder:
 
 - Linux and macOS: `~/.local/share/billwatch`
 - Windows: `C:\Users\<you>\.local\share\billwatch`
 
-To use a different folder, set the environment variable `BILLWATCH_HOME`. The folder contains `billwatch.db` (a database of bills, versions, clauses and inquiries) and `cache/` (the downloaded documents). The full current Parliament uses about 300 MB.
+To use a different folder, set the environment variable `BILLWATCH_HOME`. The folder contains `billwatch.db` (a database of bills, versions, clauses and inquiries) and `cache/` (the downloaded documents). The database alone is enough: a copy seeded from a snapshot works without the cache.
 
 billwatch sends no data about you anywhere. It only downloads public pages and documents from aph.gov.au.
 
@@ -132,10 +169,12 @@ billwatch sends no data about you anywhere. It only downloads public pages and d
 | `billwatch diff <id>` | Compares two versions of a bill. |
 | `billwatch gained` | Lists bills that got new flags by amendment. |
 | `billwatch add <id>` | Gets one bill now, however old it is. |
+| `billwatch seed` | Starts from the latest published snapshot of the database. |
+| `billwatch snapshot` | Writes a compressed copy of your database, with a checksum, to share. |
 | `billwatch backfill` | Stores every bill of the current Parliament. Add `--since 2022-07-26` to go further back. |
 | `billwatch read <id>` | Marks a bill as read. Add `--unread` to mark it as unread, or `--all` for every bill. |
 | `billwatch rules` | Lists the rules and their weights. |
-| `billwatch analyse --all` | Checks all stored bills again, for example after you change the rules. |
+| `billwatch analyse --all` | Checks all stored bills again, for example after you change the rules. Works offline. |
 | `billwatch reindex` | Divides all stored documents into clauses again, after a program update. |
 
 Add `--help` to any command to see all its options.

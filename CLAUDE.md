@@ -36,3 +36,4 @@ On-demand CLI that watches Commonwealth bills (APH), flags coercive powers with 
 - Python 3.12, `uv`, `ruff` (line length 100), `pytest`. Run `uv run pytest -q && uv run ruff check src`.
 - Tests use small synthetic fixtures. Do not commit APH documents.
 - Australian English in user-facing text. Git conventional commits.
+- Site copy: after any wording change, build the site and run `uv run python scripts/readability.py site`. Our words must stay at grade 7 or lower; `tests/test_site.py` enforces it on the synthetic site. Rule `plain` and `why` fields in `rules.yaml` are public copy too.

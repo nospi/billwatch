@@ -145,7 +145,7 @@ def test_site_pages_feeds_and_api(tmp_path, monkeypatch):
 
     # Amended bill: a changes page with the flag gained.
     changes = (out / "bills" / "r1" / "changes" / "index.html").read_text()
-    assert "Flagged clauses added" in changes and "<ins>" in changes
+    assert "Clauses added that billwatch checks for" in changes and "<ins>" in changes
     # Deadline shows on the home page and deadlines page.
     assert "Legal Committee" in (out / "deadlines" / "index.html").read_text()
     # Relative links from a nested page.
@@ -160,3 +160,40 @@ def test_site_pages_feeds_and_api(tmp_path, monkeypatch):
     amended = json.loads((out / "api" / "amended.json").read_text())
     assert amended["bills"][0]["flags_gained"][0]["rule"] == "non-judicial-warrant"
     assert (out / "_headers").read_text().count("Content-Security-Policy") == 1
+
+
+def test_external_links_open_in_a_new_tab(tmp_path, monkeypatch):
+    import re
+
+    store, rules = _store(tmp_path, monkeypatch)
+    out = tmp_path / "site"
+    site.build(store, rules, out, "https://example.test", search=False)
+    page = (out / "bills" / "r1" / "index.html").read_text()
+    links = re.findall(r"<a [^>]*>", page)
+    external = [a for a in links if re.search(r"href=['\"]https?://", a)]
+    internal = [a for a in links if not re.search(r"href=['\"]https?://", a)]
+    assert external and all("target='_blank'" in a and "noopener noreferrer" in a for a in external)
+    assert not any("target=" in a for a in internal)
+    assert page.count("(opens in a new tab)") == len(external)
+
+
+def test_our_words_read_at_grade_7_or_lower(tmp_path, monkeypatch):
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+    import readability
+
+    store, rules = _store(tmp_path, monkeypatch)
+    out = tmp_path / "site"
+    site.build(store, rules, out, "https://example.test", search=False)
+    for page in (
+        "index.html",
+        "guide/index.html",
+        "about/index.html",
+        "deadlines/index.html",
+        "bills/r1/index.html",
+        "amended/index.html",
+    ):
+        result = readability.score(readability.our_text((out / page).read_text()))
+        assert result["grade"] <= readability.TARGET, (page, result["grade"], result["long"])

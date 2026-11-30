@@ -29,10 +29,11 @@ from . import diff as diff_mod
 
 DEFAULT_BASE_URL = "https://billwatch-au.pages.dev"
 SOURCE_URL = "https://github.com/nospi/billwatch"
-DISCLAIMER = "Flags are reasons to read a clause. They are not legal conclusions."
+DISCLAIMER = "billwatch shows clauses to read. It does not give legal conclusions."
 ATTRIBUTION = (
-    "Bill text, explanatory memoranda and committee details are quoted unchanged from the "
-    '<a href="https://www.aph.gov.au/">Parliament of Australia website</a>, licensed under '
+    "Bill text and committee details come from the "
+    '<a href="https://www.aph.gov.au/">Parliament of Australia website</a>. '
+    "We quote them without change. Licence: "
     '<a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a>.'
 )
 QUOTES_PER_RULE = 5
@@ -132,6 +133,45 @@ _STATUS = {
     "Assent": "Now law",
     "Not Proceeding": "Not going ahead",
 }
+# Plain names for the rights in a Statement of Compatibility (formal name shown after).
+_RIGHT_PLAIN = {
+    "Privacy": "Privacy",
+    "Fair trial / fair hearing": "A fair trial",
+    "Freedom from self-incrimination": "Not giving evidence against yourself",
+    "Presumption of innocence": "Innocent until proven guilty",
+    "Liberty / freedom from arbitrary detention": "Not being locked up without good reason",
+    "Freedom of movement": "Moving freely, and leaving Australia",
+    "Freedom of expression": "Free speech",
+    "Freedom of association": "Joining groups",
+    "Peaceful assembly": "Meeting in peaceful groups",
+    "Equality / non-discrimination": "Equal treatment",
+    "Effective remedy": "A way to fix a wrong done to you",
+    "Double jeopardy": "Not being tried twice for the same crime",
+    "Rights of the child": "Children's rights",
+    "Social security": "Social security",
+    "Work": "Work",
+    "Health": "Health",
+    "Torture / cruel treatment": "Freedom from torture and cruel treatment",
+    "Non-refoulement": "Not being sent back to danger",
+}
+
+
+def _right_html(name: str) -> str:
+    plain = _RIGHT_PLAIN.get(name, name)
+    if plain == name:
+        return e(name)
+    return f"{e(plain)} <span class='term'>({e(name)})</span>"
+
+
+def _plain_html(rule) -> str:
+    """A rule's plain phrase, with its bracketed official term marked as a term."""
+    text = rule.plain or rule.label.lower()
+    m = re.match(r"(.*?)\s*(\([^)]*\))\s*$", text)
+    if not m:
+        return e(text)
+    return f"{e(m.group(1))} <span class='term'>{e(m.group(2))}</span>"
+
+
 _STEPS = ("Introduced", "Debated", "Passed one House", "Passed Parliament", "Law")
 
 
@@ -189,7 +229,7 @@ class _Ctx:
         )
         target.parent.mkdir(parents=True, exist_ok=True)
         page = _layout(root, title, body, description, self, section)
-        target.write_text(page.replace("{root}", root))
+        target.write_text(_external(page.replace("{root}", root)))
         if path != "404.html":
             self.pages.append(path)
 
@@ -220,14 +260,14 @@ def _index(ctx, bills, facts, deadlines, amended):
 </section>
 
 <section aria-labelledby="h-watch">
-  <h2 id="h-watch">Before Parliament, with flagged powers</h2>
-  {_bill_rows(watch[:8], facts, ctx.labels) if watch else _empty("No bill before Parliament has a flagged power.")}
+  <h2 id="h-watch">Not law yet: bills with the most kinds of power</h2>
+  {_bill_rows(watch[:8], facts, ctx.labels) if watch else _empty("No bill before Parliament has clauses that billwatch checks for.")}
   <p class="more"><a href="{{root}}bills/">All {len(bills)} bills</a></p>
 </section>
 
 <section aria-labelledby="h-late">
   <h2 id="h-late">Powers added late</h2>
-  {_late_list(late[:4], by_id, facts, ctx.labels) if late else _empty("No bill gained a flagged power after it was introduced.")}
+  {_late_list(late[:4], by_id, facts, ctx.labels) if late else _empty("No bill had these clauses added after it was introduced.")}
   <p class="more"><a href="{{root}}amended/">All bills changed late</a></p>
 </section>
 """
@@ -253,12 +293,19 @@ narrow the list by status, power or bill type, <a href="{{root}}search/">use sea
 def _bill_page(ctx, b, j, f, amended, labels):
     bid = b["id"]
     filters = _pagefind_filters(b, f, labels)
-    sub = " · ".join(x for x in (e(f["kind"]), e(j["sponsor_or_portfolio"])) if x)
+    who = j["sponsor_or_portfolio"]
+    if who:
+        who = (
+            f"{who} portfolio"
+            if f["kind"].startswith("Government")
+            else f"introduced by {_person(who)}"
+        )
+    sub = " · ".join(e(x) for x in (f["kind"], who) if x)
     parts = [
         f"<p class='kicker'>{sub}</p>",
         f'<h1 data-pagefind-meta="title">{e(j["title"])}</h1>',
         f"<p class='status-line'><strong>{e(f['status'])}</strong>"
-        + (f" · {e(_human(b['activity']))}" if b["activity"] else "")
+        + (f" · last activity {e(_human(b['activity']))}" if b["activity"] else "")
         + f" · <a href='{e(j['url'])}' data-pagefind-ignore>Official bill page</a></p>",
         _track(f),
         "<div class='glance'>",
@@ -266,7 +313,7 @@ def _bill_page(ctx, b, j, f, amended, labels):
         _action_block(f, j),
         "</div>",
         (
-            "<h2 id='clauses'>The flagged clauses</h2>" + _flag_groups(j["flags"], labels)
+            "<h2 id='clauses'>The clauses, quoted</h2>" + _flag_groups(j["flags"], labels)
             if j["flags"]
             else ""
         ),
@@ -339,8 +386,8 @@ def _changes_page(ctx, b, first, last, cmp, labels):
             f"agreed, not which clause each one changed.</p><ul class='plain'>{items}</ul>"
         )
     for title, hits in (
-        ("Flagged clauses added", cmp.gained),
-        ("Flagged clauses removed", cmp.lost),
+        ("Clauses added that billwatch checks for", cmp.gained),
+        ("Clauses removed that billwatch checks for", cmp.lost),
     ):
         if hits:
             items = "".join(
@@ -390,7 +437,7 @@ send a <a href="{{root}}guide/#submission">submission</a>. The soonest date is f
   <li>Write what you think, and why. Refer to clause numbers if you can.</li>
   <li>Send it before the closing date, as the committee page explains.</li>
 </ol>
-<p>The Parliament website has a full guide: <a href="{SUBMISSION_GUIDE_URL}">Getting involved in parliamentary committees</a>.</p>
+<p>Read the <a href="{SUBMISSION_GUIDE_URL}">Parliament's full guide to committees</a>.</p>
 <p class="more"><a href="{{root}}feeds/deadlines.xml">Follow new deadlines (feed)</a> · <a href="{{root}}api/deadlines.json">Data (JSON)</a></p>
 """
     ctx.write(
@@ -410,12 +457,11 @@ def _amended_page(ctx, amended, bills, facts, labels):
     by_id = {b["id"]: b for b in bills}
     body = f"""
 <h1>Changed late</h1>
-<p class="lede">Parliament can change a bill after it is introduced. These {len(late)} bills (of
-{len(amended)} that changed) have flagged clauses in their latest text that were not in the text
-as introduced. Late changes often get less attention.</p>
-<p class="section-note">Some flags are cross-references or safeguards. Open each bill's
-“See what changed” page and read the clauses.</p>
-{_late_list(late, by_id, facts, labels) if late else _empty("No bill gained a flagged clause after it was introduced.")}
+<p class="lede">{len(amended)} bills changed after they were introduced. In {len(late)} of them,
+the new text has clauses that the first text did not have. Late changes often get less attention.</p>
+<p class="section-note">Some of these clauses only refer to other laws, or protect a right.
+Open each bill and read the clauses.</p>
+{_late_list(late, by_id, facts, labels) if late else _empty("No bill had these clauses added after it was introduced.")}
 """
     ctx.write("amended/", "Changed late", body, section="late")
 
@@ -426,8 +472,8 @@ def _flags_pages(ctx, bills, full, facts, labels):
         for rule, n in facts[b["id"]]["powers"]:
             by_rule.setdefault(rule, []).append((b, n))
     rows = "".join(
-        f"<tr><td><a href='{{root}}flags/{e(rid)}/'>{e(r.label)}</a></td>"
-        f"<td>Clauses about {e(r.plain or r.label.lower())}.</td>"
+        f"<tr><td><a href='{{root}}flags/{e(rid)}/'>{e(_cap(r.plain) or r.label)}</a></td>"
+        f"<td>{e(r.why)}</td>"
         f"<td class='num'>{len(by_rule.get(rid, []))}</td></tr>"
         for rid, r in labels.items()
     )
@@ -438,7 +484,7 @@ def _flags_pages(ctx, bills, full, facts, labels):
         "<p class='lede'>billwatch checks every clause of every bill for words linked to these powers. "
         "A match is a reason to read the clause, not a finding. The checks are public: "
         f"<a href='{SOURCE_URL}/blob/main/src/billwatch/rules.yaml'>rules.yaml</a>.</p>"
-        "<table><thead><tr><th scope='col'>Power</th><th scope='col'>What the check looks for</th>"
+        "<table><thead><tr><th scope='col'>Kind of power</th><th scope='col'>Why it matters</th>"
         f"<th scope='col' class='num'>Bills</th></tr></thead><tbody>{rows}</tbody></table>",
         section="powers",
     )
@@ -460,7 +506,8 @@ def _flags_pages(ctx, bills, full, facts, labels):
             f"flags/{rid}/",
             rule.label,
             f"<p class='kicker'><a href='{{root}}flags/'>Powers billwatch checks for</a></p>"
-            f"<h1>{e(rule.label)}</h1><p class='lede'>Clauses about {e(rule.plain or rule.label.lower())}. "
+            f"<h1>{e(_cap(rule.plain) or rule.label)}</h1><p class='lede'>{e(rule.why)} "
+            f"<span class='meta term'>Official term: {e(rule.label)}.</span> "
             f"{e(rule.why)}</p><p class='section-note'>Bills before Parliament first.</p>{table}",
             section="powers",
         )
@@ -525,9 +572,9 @@ def _guide_page(ctx):
             "The Governor-General signs a bill that both Houses passed. It is then an Act.",
         ),
         (
-            "flag",
-            "Flag",
-            "A match between one of billwatch's checks and the words of a clause. It means “read this clause”. It is not a legal finding, and some flags match clauses that protect a right.",
+            "check",
+            "Clauses billwatch checks for (flags)",
+            "billwatch checks every clause for words linked to 19 kinds of power. A match means “read this clause”. It is not a legal finding, and some matches are clauses that protect a right.",
         ),
         (
             "score",
@@ -542,13 +589,13 @@ def _guide_page(ctx):
 <ol class="steps">
   <li><strong>What is this bill?</strong> The title, who brought it, and its status in plain words.</li>
   <li><strong>How far has it gone?</strong> The five-step track: introduced, debated, passed one House, passed Parliament, law.</li>
-  <li><strong>What did billwatch find?</strong> The types of power flagged, with the number of clauses for each.</li>
+  <li><strong>What did billwatch find?</strong> The kinds of power, with the number of clauses for each.</li>
   <li><strong>How serious is it?</strong> The number of human rights that the government's own Statement of Compatibility says the bill limits.</li>
   <li><strong>What can I do?</strong> Make a submission if a committee is asking, or contact your MP and senators.</li>
   <li><strong>Where is the proof?</strong> Each flag quotes the clause, with its number, and links to the official bill.</li>
 </ol>
-<h2 id="flag">What a flag means, and what it does not</h2>
-<p>billwatch looks for words. A flag on “warrants or approvals given by a minister” means a
+<h2 id="flag">What a match means, and what it does not</h2>
+<p>billwatch looks for words. A match on “warrants or approvals given by a minister” means a
 clause uses words like that. The clause can give the power, limit it, or only refer to another
 law. Read the quote, then read the clause in the bill. billwatch does not give legal advice and
 does not take a political side.</p>
@@ -567,10 +614,10 @@ does not take a political side.</p>
 def _about_page(ctx):
     body = f"""
 <h1>About billwatch</h1>
-<p class="lede">billwatch is a free, open-source tool. It reads the bills on the Parliament of
-Australia website, points to clauses that give new powers, and shows when committees accept
-submissions. Anyone can check how it works: the code, the checks and the data are public at
-<a href="{SOURCE_URL}">{SOURCE_URL}</a>.</p>
+<p class="lede">billwatch is a free, open-source tool. It reads the bills on the Parliament
+website. It points to clauses that give new powers. It shows when committees ask for views.
+Anyone can check how it works: the code, the checks and the data are
+<a href="{SOURCE_URL}">public on GitHub</a>.</p>
 <h2>Who runs it</h2>
 <p>billwatch is an independent project. It is not affiliated with the Parliament of Australia,
 the government, or any party. It does not give legal advice.</p>
@@ -585,8 +632,8 @@ the last update is at the bottom of every page.</p>
   <li>Its checks look for words, so they miss powers written in other words.</li>
 </ul>
 <h2>Run your own copy</h2>
-<p>Technical users can run billwatch on their own server. Do not run it, or any tool you do not
-need, on a computer that holds sensitive work such as client files. See the
+<p>Technical users can run billwatch on their own server. Keep it off any computer that holds
+sensitive work, such as client files. The same goes for any tool you do not need. See the
 <a href="{SOURCE_URL}/blob/main/docs/self-hosting.md">self-hosting guide</a>.</p>
 <h2>For AI assistants and developers</h2>
 <p>The same data is available as JSON: <a href="{{root}}api/bills.json">api/bills.json</a>,
@@ -630,7 +677,7 @@ def _not_found(ctx):
         + "<p><a href='/'>Go to the home page</a></p>"
     )
     (ctx.out / "404.html").write_text(
-        _layout("/", "Page not found", body, "", ctx, "").replace("{root}", "/")
+        _external(_layout("/", "Page not found", body, "", ctx, "").replace("{root}", "/"))
     )
 
 
@@ -762,33 +809,16 @@ def _plural(n: int, word: str, plural: str | None = None) -> str:
     return f"{n} {word if n == 1 else (plural or word + 's')}"
 
 
-def _powers_phrase(f: dict, labels: dict, top: int = 2) -> str:
-    """One line for lists: "3 types of power flagged: a; b; and 1 more"."""
-    powers = f["powers"]
-    if not powers:
-        return "No powers flagged by billwatch's checks."
-    names = [labels[r].plain or labels[r].label for r, _ in powers[:top] if r in labels]
-    more = f"; and {len(powers) - top} more" if len(powers) > top else ""
-    return f"{_plural(len(powers), 'type of power', 'types of power')} flagged: {'; '.join(names)}{more}."
-
-
-def _rights_phrase(f: dict) -> str:
-    n = len(f["limited"])
-    if not f["has_soc"] or not n:
-        return ""
-    who = "The government says" if f["kind"].startswith("Government") else "Its statement says"
-    return f"{who} it limits {_plural(n, 'human right')}."
-
-
 def _bill_rows(bills, facts, labels) -> str:
     rows = []
     for b in bills:
         f = facts[b["id"]]
         bits = [e(f["status"])]
         if f["powers"]:
-            bits.append(_plural(len(f["powers"]), "power") + " flagged")
+            bits.append(_plural(len(f["powers"]), "kind of power", "kinds of power"))
         if f["limited"]:
-            bits.append(_plural(len(f["limited"]), "right") + " limited")
+            who = "government says" if f["kind"].startswith("Government") else "its statement says"
+            bits.append(f"limits {_plural(len(f['limited']), 'right')}, {who}")
         if f["inquiry"]:
             bits.append("<span class='tag urgent'>Open for submissions</span>")
         rows.append(
@@ -817,7 +847,7 @@ def _deadline_list(deadlines, facts, compact: bool = False) -> str:
             f"<a class='title' href='{{root}}bills/{e(x['id'])}/'>{e(x['title'] or x['id'])}</a>"
             for x in d["bills"]
         )
-        committee = "" if compact else f" · {e(d['committee'])}"
+        committee = "" if compact else f" · <span class='committee'>{e(d['committee'])}</span>"
         rows.append(
             f"<li><p class='date'>{date}</p><div>{bills}"
             f"<p class='meta'>{soon}{left_text}{committee} · "
@@ -833,11 +863,11 @@ def _late_list(late, by_id, facts, labels) -> str:
         if not b:
             continue
         rules = list(dict.fromkeys(h.rule for h in cmp.gained))
-        names = ", ".join(labels[r].label for r in rules[:2] if r in labels)
-        more = f" +{len(rules) - 2}" if len(rules) > 2 else ""
+        names = "; ".join(_short_plain(labels[r]) for r in rules[:1] if r in labels)
+        more = f" (+{len(rules) - 1} more)" if len(rules) > 1 else ""
         rows.append(
             f"<li><a class='title' href='{{root}}bills/{e(bid)}/changes/'>{e(b['title'])}</a>"
-            f"<p class='meta'>{e(facts[bid]['status'])} · added: {e(names)}{more}</p></li>"
+            f"<p class='meta'>{e(facts[bid]['status'])} · added clauses about {e(names)}{more}</p></li>"
         )
     return f"<ul class='bills'>{''.join(rows)}</ul>"
 
@@ -859,6 +889,47 @@ def _track(f: dict) -> str:
     )
 
 
+def _cap(text: str) -> str:
+    return text[:1].upper() + text[1:] if text else text
+
+
+def _short_plain(rule, cap: bool = False) -> str:
+    """The rule's plain phrase without the bracketed official term."""
+    text = re.sub(r"\s*\([^)]*\)", "", rule.plain or rule.label.lower()).strip()
+    return _cap(text) if cap else text
+
+
+def _person(name: str) -> str:
+    """APH sponsor names: "HOGAN, Kevin, MP" -> "Kevin Hogan MP"; "BABET, Sen Ralph" -> "Sen Ralph Babet"."""
+    parts = [p.strip() for p in name.split(",")]
+    if len(parts) < 2 or not parts[0].isupper():
+        return name
+    surname = parts[0].title()
+    first = parts[1]
+    if first.startswith("Sen "):
+        return f"Sen {first[4:]} {surname}"
+    return " ".join(x for x in (first, surname, *parts[2:]) if x)
+
+
+_EXT_LINK = re.compile(r"<a ([^>]*?href=['\"]https?://[^'\"]*['\"][^>]*)>(.*?)</a>", re.DOTALL)
+
+
+def _external(page: str) -> str:
+    """Open links to other sites in a new tab, and say so (WCAG G201)."""
+
+    def sub(m: re.Match) -> str:
+        attrs, text = m.group(1), m.group(2)
+        if "target=" in attrs:
+            return m.group(0)
+        return (
+            f"<a {attrs} target='_blank' rel='noopener noreferrer'>{text}"
+            "<span class='ext' aria-hidden='true'>↗</span>"
+            "<span class='visually-hidden' data-pagefind-ignore> (opens in a new tab)</span></a>"
+        )
+
+    return _EXT_LINK.sub(sub, page)
+
+
 def _committee(name: str | None) -> str:
     """APH sometimes gives a committee name without the word "Committee"."""
     name = (name or "").strip() or "committee"
@@ -867,19 +938,26 @@ def _committee(name: str | None) -> str:
 
 def _found_block(f: dict, labels: dict, bid: str) -> str:
     powers = f["powers"]
-    facts = []
     if powers:
-        facts.append(
-            f"<strong>{_plural(len(powers), 'type of power', 'types of power')}</strong> flagged"
-        )
+        lead = f"Clauses about <strong>{_plural(len(powers), 'kind of power', 'kinds of power')}</strong>."
+    else:
+        lead = "No clauses matched billwatch's checks."
+    rights = ""
     if f["limited"]:
-        who = "the government says" if f["kind"].startswith("Government") else "its statement says"
-        facts.append(f"<strong>{_plural(len(f['limited']), 'human right')}</strong> limited, {who}")
-    lead = "; ".join(facts) + "." if facts else "None of billwatch's checks matched this bill."
+        who = (
+            "The government's own statement"
+            if f["kind"].startswith("Government")
+            else "The bill's own statement"
+        )
+        rights = (
+            f"<p class='rights-line'>{who} says the bill limits "
+            f"<strong>{_plural(len(f['limited']), 'human right')}</strong>. "
+            "<a href='#rights'>Which rights?</a></p>"
+        )
 
     def item(r, n):
-        plain = labels[r].plain or labels[r].label.lower() if r in labels else r
-        return f"<li><a href='#flag-{e(r)}'><span class='n'>{n}</span> {e(plain)}</a></li>"
+        plain = _plain_html(labels[r]) if r in labels else e(r)
+        return f"<li><a href='#flag-{e(r)}'><strong>{_plural(n, 'clause')}</strong> about {plain}</a></li>"
 
     top, rest = powers[:4], powers[4:]
     listing = ""
@@ -887,20 +965,15 @@ def _found_block(f: dict, labels: dict, bid: str) -> str:
         listing = f"<ul class='found-list'>{''.join(item(r, n) for r, n in top)}</ul>"
     if rest:
         listing += (
-            f"<details class='more-powers'><summary>Show {len(rest)} more</summary>"
+            f"<details class='more-powers'><summary>Show {len(rest)} more kinds of power</summary>"
             f"<ul class='found-list'>{''.join(item(r, n) for r, n in rest)}</ul></details>"
         )
     return (
         "<section class='found-block' aria-labelledby='h-found'>"
         "<h2 id='h-found'>What billwatch found <a class='help' href='{root}guide/#flag' "
-        "aria-label='What a flag means'>?</a></h2>"
-        f"<p class='facts'>{lead}</p>"
-        + (
-            f"<p class='meta' data-pagefind-ignore>Number of clauses, by type of power:</p>{listing}"
-            if listing
-            else ""
-        )
-        + "</section>"
+        "aria-label='What this means'>?</a></h2>"
+        f"<p class='facts'>{lead}</p>{listing}{rights}"
+        "</section>"
     )
 
 
@@ -912,7 +985,7 @@ def _action_block(f: dict, j: dict) -> str:
         main = (
             f"<a class='button' href='{e(inq['url'])}'>Have your say {when}</a>"
             f"<p class='meta'>{_plural(left, 'day') + ' left. ' if left is not None else ''}"
-            f"The {e(_committee(inq['committee']))} is asking for public views. "
+            f"The <span class='committee'>{e(_committee(inq['committee']))}</span> is asking for public views. "
             "<a href='{root}guide/#submission'>What is a submission?</a></p>"
         )
         second = f"<p>Or <a href='{FIND_MEMBER_URL}'>contact your MP and senators</a>.</p>"
@@ -945,7 +1018,7 @@ def _rights_block(f: dict) -> str:
         f"{_plural(len(f['rights']), 'human right')} it names."
     )
     items = "".join(
-        f"<li>{e(r['name'])}: {'limits' if r['limited'] else 'affects'} "
+        f"<li>{_right_html(r['name'])}: {'limits' if r['limited'] else 'affects'} "
         f"<span class='meta'>({_plural(r['mentions'], 'mention')})</span></li>"
         for r in sorted(f["rights"], key=lambda r: (not r["limited"], -r["mentions"]))
     )
@@ -972,9 +1045,9 @@ def _flag_groups(flags, labels) -> str:
         if len(fs) > QUOTES_PER_RULE:
             also = f"<p class='meta'>Also: {e(', '.join(fl['ref'] for fl in fs[QUOTES_PER_RULE:]))}</p>"
         out.append(
-            f"<details class='flag' id='flag-{e(rid)}'><summary><span class='flag-name'>{e(fs[0]['label'])}</span> "
+            f"<details class='flag' id='flag-{e(rid)}'><summary><span class='flag-name'>{e(_short_plain(rule, cap=True) if rule else _cap(plain))}</span> "
             f"<span class='count'>{_plural(len(fs), 'clause')}</span></summary>"
-            f"<p class='why'>Clauses about {e(plain)}. "
+            f"<p class='why'>{e(fs[0]['why'])} <span class='meta term'>Official term: {e(fs[0]['label'])}.</span> "
             f"<a href='{{root}}flags/{e(rid)}/' data-pagefind-ignore>Other bills</a></p>"
             f"<ul class='quotes'>{quotes}</ul>{also}</details>"
         )
@@ -988,7 +1061,9 @@ def _pagefind_filters(b: dict, f: dict, labels: dict) -> str:
         ("Bill type", f["kind"]),
         ("Open for submissions", "Yes" if f["inquiry"] else "No"),
     ]
-    tags += [("Power", labels[r].label) for r, _ in f["powers"] if r in labels]
+    tags += [
+        ("Kind of power", _short_plain(labels[r], cap=True)) for r, _ in f["powers"] if r in labels
+    ]
     return "".join(f'<span data-pagefind-filter="{e(k)}:{e(v)}"></span>' for k, v in tags)
 
 
@@ -1059,7 +1134,7 @@ def _layout(root, title, body, description, ctx, section) -> str:
 </main>
 <footer class="site">
   <p><strong>{e(DISCLAIMER)}</strong> billwatch does not give legal advice and does not take a political side.</p>
-  <p>{ATTRIBUTION} Not affiliated with the Parliament of Australia.</p>
+  <p>{ATTRIBUTION} billwatch is not part of the Parliament.</p>
   <p>Updated {e(updated)} · <a href="{{root}}guide/">How to read this</a> · <a href="{{root}}about/">About</a> · <a href="{SOURCE_URL}">Source code (MIT)</a></p>
 </footer>
 </body>
@@ -1410,6 +1485,11 @@ details.flag > summary::-webkit-details-marker { display: none; }
 details.flag[open] { padding-bottom: 0.75rem; }
 .sources { margin-top: 2.5rem; }
 .sources p { line-height: 1.9; }
+
+.term { color: var(--ink-2); font-size: 0.9em; }
+.ext { display: inline-block; margin-left: 0.15em; font-size: 0.8em; text-decoration: none; }
+.rights-line { margin: 1rem 0 0; }
+.found-list strong { font-variant-numeric: tabular-nums; }
 
 /* Small screens */
 @media (max-width: 40rem) {

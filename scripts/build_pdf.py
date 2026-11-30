@@ -67,33 +67,50 @@ blockquote p { margin: 0; }
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--example", help="Bill id to add as an example report (needs local data).")
-    ap.add_argument("--per-rule", type=int, default=2, help="Clauses quoted per flag in the example.")
+    ap.add_argument(
+        "--per-rule", type=int, default=2, help="Clauses quoted per flag in the example."
+    )
     ap.add_argument("--out", default=str(ROOT / "dist" / "billwatch-user-guide.pdf"))
     args = ap.parse_args()
 
     readme = (ROOT / "README.md").read_text()
-    title_md, _, body_md = readme.partition("\n")
+    _title_md, _, body_md = readme.partition("\n")
     intro, _, rest = body_md.strip().partition("\n## ")
     rest = "## " + rest
 
     body = _md(rest)
     body = _anchor_h2(body)
     # Start the command reference on a new page.
-    body = body.replace('<h2 id="command-reference">', '<h2 class="section-break" id="command-reference">')
+    body = body.replace(
+        '<h2 id="command-reference">', '<h2 class="section-break" id="command-reference">'
+    )
 
     appendix = ""
     if args.example:
         report = subprocess.run(
-            ["uv", "run", "billwatch", "show", args.example, "--markdown", "--per-rule", str(args.per_rule)],
-            cwd=ROOT, capture_output=True, text=True, check=True,
+            [
+                "uv",
+                "run",
+                "billwatch",
+                "show",
+                args.example,
+                "--markdown",
+                "--per-rule",
+                str(args.per_rule),
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
         ).stdout
-        report = re.sub(r"^(#+) ", lambda m: "#" * (len(m.group(1)) + 1) + " ", report, flags=re.M)
+        report = re.sub(
+            r"^(#+) ", lambda m: "#" * (len(m.group(1)) + 1) + " ", report, flags=re.MULTILINE
+        )
         appendix = (
             '<div class="section-break appendix"><h2 id="example-report">Appendix: an example report</h2>'
             f"<p>This is the output of <code>billwatch show {args.example} --markdown</code> on "
             f"{date.today().day} {date.today():%B %Y}, with {args.per_rule} quoted clauses per flag. "
-            "Run the command yourself for the current report.</p>"
-            + _md(report) + "</div>"
+            "Run the command yourself for the current report.</p>" + _md(report) + "</div>"
         )
 
     toc_items = re.findall(r'<h2[^>]*id="([^"]+)"[^>]*>(.*?)</h2>', body + appendix)
@@ -125,7 +142,9 @@ def _md(text: str) -> str:
 def _anchor_h2(body: str) -> str:
     def slug(m: re.Match) -> str:
         text = m.group(1)
-        sid = re.sub(r"[^a-z0-9]+", "-", html.unescape(re.sub(r"<[^>]+>", "", text)).lower()).strip("-")
+        sid = re.sub(r"[^a-z0-9]+", "-", html.unescape(re.sub(r"<[^>]+>", "", text)).lower()).strip(
+            "-"
+        )
         return f'<h2 id="{sid}">{text}</h2>'
 
     return re.sub(r"<h2>(.*?)</h2>", slug, body)

@@ -15,7 +15,7 @@ The government publishes all of this information, but it does not give you a sim
 3. **Flags powers.** It checks each clause against a list of rules. Examples: compulsory questioning, warrants issued by a minister, secret (covert) powers, immunity for officials, secrecy offences, digital ID. Each flag gives the clause number and a quote, so you can find it in the bill.
 4. **Lists the rights the government says the bill limits.** Each government bill has a "Statement of Compatibility with Human Rights" in its EM. billwatch lists the rights that the statement names, for example privacy or a fair trial.
 5. **Watches every change.** It keeps every version of every bill. When a bill is amended, it shows which clauses changed and which flags appeared or went away.
-6. **Watches submission deadlines.** It reads the list of committee inquiries and shows when submissions close for each bill.
+6. **Watches submission deadlines.** It reads the list of committee inquiries and shows when submissions close for each bill. It links an inquiry to a bill by the bill's title or its core name (for example a "Review of the Australian Criminal Intelligence Commission Reform Package" links to the Australian Criminal Intelligence Commission Bill).
 7. **Shows you what is new.** A bill is marked **unread** when it is new, when it moves to a new stage, when a new version appears, or when an inquiry opens.
 
 > **A flag is a reason to read a clause. It is not a legal opinion.** billwatch finds words and patterns. It does not decide whether a bill is good or bad. A person must read the clause and decide.

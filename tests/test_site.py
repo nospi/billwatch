@@ -197,3 +197,35 @@ def test_our_words_read_at_grade_7_or_lower(tmp_path, monkeypatch):
     ):
         result = readability.score(readability.our_text((out / page).read_text()))
         assert result["grade"] <= readability.TARGET, (page, result["grade"], result["long"])
+
+
+def test_updates_feeds_full_clause_and_other_inquiries(tmp_path, monkeypatch):
+    store, rules = _store(tmp_path, monkeypatch)
+    store.upsert_inquiry(
+        {
+            "key": "k2",
+            "title": "Inquiry into something else",
+            "url": "https://www.aph.gov.au/other",
+            "committee": "Topic Committee",
+            "chamber": "Senate",
+            "referred": "2026-11-01",
+            "closes": "2099-03-01",
+            "reports": None,
+            "status": "Accepting Submissions",
+            "bills": [],
+            "current": 1,
+            "first_seen": "x",
+            "checked": "2026-11-01T00:00:00+00:00",
+        }
+    )
+    out = tmp_path / "site"
+    site.build(store, rules, out, "https://example.test", search=False)
+
+    assert "Get updates" in (out / "updates" / "index.html").read_text()
+    for rule in rules:
+        ET.parse(out / "feeds" / "powers" / f"{rule.id}.xml")  # one valid feed per kind of power
+    bill = (out / "bills" / "r1" / "index.html").read_text()
+    assert "Show the full clause" in bill and "The Attorney-General may issue a warrant." in bill
+    deadlines = (out / "deadlines" / "index.html").read_text()
+    assert "Other open inquiries" in deadlines and "Inquiry into something else" in deadlines
+    assert "New this fortnight" in (out / "index.html").read_text()

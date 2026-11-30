@@ -17,7 +17,7 @@ from rich.markdown import Markdown
 from rich.progress import track
 from rich.table import Table
 
-from . import analyse, aph, clauses, diff, docx
+from . import analyse, aph, clauses, diff, docx, links
 from .store import Store
 
 app = typer.Typer(
@@ -184,8 +184,7 @@ def _refresh_inquiries(store, client, force: bool = False) -> list[tuple[str, st
             console.print(f"[red]inquiry {key}[/] {title}: {exc}")
             continue
         bills = list(inq.bills)
-        low = _fold(inq.title or title)
-        bills += [bid for bid, t in titles.items() if _fold(t) in low and bid not in bills]
+        bills += [b for b in links.match_bills(inq.title or title, titles) if b not in bills]
         row = {
             **asdict(inq),
             "title": inq.title or title,
@@ -200,12 +199,20 @@ def _refresh_inquiries(store, client, force: bool = False) -> list[tuple[str, st
                 if store.get(bid):
                     store.mark_seen([bid], seen=False)
                     notes.append((bid, f"inquiry: submissions close {_human(inq.closes)}"))
+    relink_inquiries(store)
     return notes
 
 
-def _fold(text: str) -> str:
-    """Lower case with straight quotes, for title matching (APH uses both kinds)."""
-    return text.lower().replace("\u2019", "'").replace("\u2018", "'")
+def relink_inquiries(store) -> int:
+    """Add title matches to every stored inquiry (no network). Returns links added."""
+    titles = store.titles()
+    added = 0
+    for inq in store.inquiries(current_only=False):
+        new = [b for b in links.match_bills(inq["title"], titles) if b not in inq["bills"]]
+        if new:
+            store.upsert_inquiry({**inq, "bills": inq["bills"] + new})
+            added += len(new)
+    return added
 
 
 def _human(iso: str | None) -> str:

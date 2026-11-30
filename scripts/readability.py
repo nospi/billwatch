@@ -46,9 +46,20 @@ NOT_OURS = [
     ".change h3",
     ".committee",
     ".term",
+    ".clause",
 ]
 
-PAGES = ["", "guide/", "about/", "deadlines/", "amended/", "flags/", "bills/", "search/"]
+PAGES = [
+    "",
+    "guide/",
+    "about/",
+    "deadlines/",
+    "amended/",
+    "flags/",
+    "bills/",
+    "search/",
+    "updates/",
+]
 
 
 def our_text(html: str) -> str:

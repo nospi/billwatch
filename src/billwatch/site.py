@@ -20,7 +20,7 @@ import re
 import shutil
 import subprocess
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from importlib import resources
 from pathlib import Path
 from xml.sax.saxutils import escape as xml_escape
@@ -55,6 +55,7 @@ def build(store, rules, out: Path, base_url: str = DEFAULT_BASE_URL, search: boo
     # The JSON shapes are the CLI's `--json` shapes; import here to avoid a cycle.
     from . import cli
 
+    cli.relink_inquiries(store)  # title links found since the last fetch; no network
     now = datetime.now(UTC)
     # Empty the folder but keep it: it can be a mounted volume, which cannot be removed.
     out.mkdir(parents=True, exist_ok=True)
@@ -83,6 +84,7 @@ def build(store, rules, out: Path, base_url: str = DEFAULT_BASE_URL, search: boo
         amended[bid] = (vs[0], vs[-1], cmp)
 
     deadlines = _open_deadlines(store, cli)
+    others = _other_inquiries(store, cli)
     open_inquiry = {x["id"]: d for d in deadlines for x in d["bills"]}
     facts = {b["id"]: _facts(b, full[b["id"]], labels, open_inquiry.get(b["id"])) for b in bills}
     ctx = _Ctx(out, now, base_url, search)
@@ -91,17 +93,26 @@ def build(store, rules, out: Path, base_url: str = DEFAULT_BASE_URL, search: boo
     _index(ctx, bills, facts, deadlines, amended)
     _bills_list(ctx, bills, facts)
     for b in bills:
-        _bill_page(ctx, b, full[b["id"]], facts[b["id"]], amended.get(b["id"]), labels)
+        _bill_page(
+            ctx,
+            b,
+            full[b["id"]],
+            facts[b["id"]],
+            amended.get(b["id"]),
+            labels,
+            _clause_texts(store, b),
+        )
         if b["id"] in amended:
             _changes_page(ctx, b, *amended[b["id"]], labels)
-    _deadlines_page(ctx, deadlines, facts)
+    _deadlines_page(ctx, deadlines, facts, others)
     _amended_page(ctx, amended, bills, facts, labels)
     _flags_pages(ctx, bills, full, facts, labels)
     _guide_page(ctx)
+    _updates_page(ctx, labels)
     _about_page(ctx)
     _search_page(ctx)
     _not_found(ctx)
-    _feeds(ctx, bills, summary, deadlines)
+    _feeds(ctx, bills, summary, deadlines, facts, labels)
     _api(ctx, bills, summary, full, deadlines, amended, store)
     _sitemap(ctx)
 
@@ -122,6 +133,26 @@ def _open_deadlines(store, cli) -> list[dict]:
             rows.append(cli._inquiry_json(store, i))
     rows.sort(key=lambda r: r["days_left"] if r["days_left"] is not None else 10_000)
     return rows
+
+
+def _other_inquiries(store, cli) -> list[dict]:
+    """Open inquiries that are not linked to a bill (topic inquiries and some reviews)."""
+    rows = []
+    for i in store.inquiries():
+        left = cli._days_left(i["closes"])
+        if not i["bills"] and left is not None and left >= 0:
+            rows.append(cli._inquiry_json(store, i))
+    rows.sort(key=lambda r: r["days_left"])
+    return rows
+
+
+def _clause_texts(store, b: dict) -> dict[str, str]:
+    """Full text of each clause in the bill text that the flags were found in."""
+    v = store.version(b["bill_doc"]) if b["bill_doc"] else None
+    if v is None:
+        versions = store.versions(b["id"], "bill")
+        v = versions[-1] if versions else None
+    return {c["ref"]: c["text"] for c in store.chunks(v["id"])} if v else {}
 
 
 # Official status -> what a visitor understands.
@@ -243,6 +274,12 @@ def _index(ctx, bills, facts, deadlines, amended):
     late = [(bid, a) for bid, a in amended.items() if a[2].gained]
     late.sort(key=lambda x: -len({h.rule for h in x[1][2].gained}))
     by_id = {b["id"]: b for b in bills}
+    cutoff = (ctx.now - timedelta(days=14)).isoformat()
+    new = sorted(
+        (b for b in bills if (b["updated"] or "") >= cutoff),
+        key=lambda b: b["updated"],
+        reverse=True,
+    )
     examples = " ".join(f'<a href="{{root}}search/?q={e(q)}">{e(q)}</a>' for q in EXAMPLE_SEARCHES)
     body = f"""
 <section class="hero">
@@ -250,13 +287,19 @@ def _index(ctx, bills, facts, deadlines, amended):
   <p class="lede">Find a bill. See the powers it gives, how far it has gone, and when you can have your say.</p>
   {_search_form("hero")}
   <p class="examples">Try: {examples}</p>
-  <p class="newhere">New here? <a href="{{root}}guide/">How to read billwatch</a></p>
+  <p class="newhere">New here? <a href="{{root}}guide/">How to read billwatch</a> · <a href="{{root}}updates/">Get updates</a></p>
 </section>
 
 <section aria-labelledby="h-deadlines">
   <h2 id="h-deadlines">Have your say before these dates</h2>
   {_deadline_list(deadlines[:5], facts, compact=True) if deadlines else _empty("No committee is asking for views on a bill right now.")}
   <p class="more"><a href="{{root}}deadlines/">All open inquiries</a></p>
+</section>
+
+<section aria-labelledby="h-new">
+  <h2 id="h-new">New this fortnight</h2>
+  {_bill_rows(new[:10], facts, ctx.labels) if new else _empty("No new bills in the last 14 days. Parliament may not be sitting.")}
+  <p class="more"><a href="{{root}}updates/">Get new bills as they appear</a></p>
 </section>
 
 <section aria-labelledby="h-watch">
@@ -290,7 +333,7 @@ narrow the list by status, power or bill type, <a href="{{root}}search/">use sea
     ctx.write("bills/", "All bills", body, "Every bill billwatch has read.", "bills")
 
 
-def _bill_page(ctx, b, j, f, amended, labels):
+def _bill_page(ctx, b, j, f, amended, labels, clause_texts=None):
     bid = b["id"]
     filters = _pagefind_filters(b, f, labels)
     who = j["sponsor_or_portfolio"]
@@ -313,7 +356,8 @@ def _bill_page(ctx, b, j, f, amended, labels):
         _action_block(f, j),
         "</div>",
         (
-            "<h2 id='clauses'>The clauses, quoted</h2>" + _flag_groups(j["flags"], labels)
+            "<h2 id='clauses'>The clauses, quoted</h2>"
+            + _flag_groups(j["flags"], labels, clause_texts or {})
             if j["flags"]
             else ""
         ),
@@ -424,12 +468,13 @@ def _changes_page(ctx, b, first, last, cmp, labels):
     )
 
 
-def _deadlines_page(ctx, deadlines, facts):
+def _deadlines_page(ctx, deadlines, facts, others=()):
     body = f"""
 <h1>Have your say</h1>
 <p class="lede">These committees are asking the public for written views on a bill. Anyone can
 send a <a href="{{root}}guide/#submission">submission</a>. The soonest date is first.</p>
 {_deadline_list(deadlines, facts) if deadlines else _empty("No committee is asking for submissions on a bill now. New inquiries usually open when Parliament sits. Check again later, or follow the deadlines feed.")}
+{_other_inquiries_block(others)}
 <h2>How to make a submission</h2>
 <ol>
   <li>Open the committee page from the list above. It says what the committee wants to know.</li>
@@ -574,7 +619,7 @@ def _guide_page(ctx):
         (
             "check",
             "Clauses billwatch checks for (flags)",
-            "billwatch checks every clause for words linked to 19 kinds of power. A match means “read this clause”. It is not a legal finding, and some matches are clauses that protect a right.",
+            f"billwatch checks every clause for words linked to {len(ctx.labels)} kinds of power. A match means “read this clause”. It is not a legal finding, and some matches are clauses that protect a right.",
         ),
         (
             "score",
@@ -608,6 +653,43 @@ does not take a political side.</p>
         body,
         "How to read a billwatch bill page, and the words it uses.",
         "guide",
+    )
+
+
+def _updates_page(ctx, labels):
+    powers = "".join(
+        f"<li><a href='{{root}}feeds/powers/{e(rid)}.xml'>{e(_short_plain(r, cap=True))}</a></li>"
+        for rid, r in labels.items()
+    )
+    body = f"""
+<h1>Get updates</h1>
+<p class="lede">Find out about new bills and deadlines without checking this site.</p>
+<h2>How it works</h2>
+<p>billwatch has feeds. A feed is a link that a feed reader app checks for you. When something
+new appears, the app shows it. Free feed reader apps include
+<a href="https://feedly.com/">Feedly</a>, <a href="https://www.inoreader.com/">Inoreader</a> and
+<a href="https://netnewswire.com/">NetNewsWire</a>.</p>
+<ol>
+  <li>Open your feed reader app.</li>
+  <li>Choose “add a feed” or “follow”.</li>
+  <li>Paste the link of a feed from this page.</li>
+</ol>
+<h2>Feeds</h2>
+<ul class="plain feeds">
+  <li><a href="{{root}}feeds/deadlines.xml"><strong>Deadlines</strong></a>: when a committee asks for views on a bill.</li>
+  <li><a href="{{root}}feeds/bills.xml"><strong>New and changed bills</strong></a>: every bill that is new or moves a stage.</li>
+</ul>
+<h2>Follow one kind of power</h2>
+<p>Get only the bills with clauses about one kind of power.</p>
+<ul class="plain feeds">{powers}</ul>
+<p class="meta">The site updates twice a day. Feeds update at the same time.</p>
+"""
+    ctx.write(
+        "updates/",
+        "Get updates",
+        body,
+        "Follow new bills and deadlines with a feed reader.",
+        "updates",
     )
 
 
@@ -684,21 +766,41 @@ def _not_found(ctx):
 # ------------------------------------------------------------ feeds and API
 
 
-def _feeds(ctx, bills, summary, deadlines):
+def _feeds(ctx, bills, summary, deadlines, facts, labels):
     updated = ctx.now.strftime("%Y-%m-%dT%H:%M:%SZ")
-    entries = []
-    for b in [b for b in bills if b["activity"]][:60]:
-        s = summary[b["id"]]
-        stage = s["latest_stage"] or {}
+
+    def bill_entry(b):
+        f = facts[b["id"]]
+        stage = (summary[b["id"]]["latest_stage"] or {}).get("event", "")
+        kinds = "; ".join(_short_plain(labels[r]) for r, _ in f["powers"][:4] if r in labels)
+        text = f"{f['status']}. " + (f"Clauses about: {kinds}. " if kinds else "") + DISCLAIMER
         link = f"{ctx.base_url}/bills/{b['id']}/"
-        flags = ", ".join(s["flags"][:6]) or "no flags"
-        entries.append(
-            f"<entry><id>tag:billwatch,{b['activity']}:{b['id']}:{xml_escape(stage.get('event', ''))}</id>"
-            f"<title>{xml_escape(b['title'])}: {xml_escape(stage.get('event', ''))}</title>"
+        return (
+            f"<entry><id>tag:billwatch,{b['activity']}:{b['id']}:{xml_escape(stage)}</id>"
+            f"<title>{xml_escape(b['title'])}: {xml_escape(stage)}</title>"
             f'<link href="{xml_escape(link)}"/><updated>{b["activity"]}T00:00:00Z</updated>'
-            f"<summary>{xml_escape(f'Score {s["score"]}. Flags: {flags}. {DISCLAIMER}')}</summary></entry>"
+            f"<summary>{xml_escape(text)}</summary></entry>"
         )
-    _atom(ctx, "feeds/bills.xml", "billwatch: bill activity", "", updated, entries)
+
+    active = [b for b in bills if b["activity"]]
+    _atom(
+        ctx,
+        "feeds/bills.xml",
+        "billwatch: new and changed bills",
+        "",
+        updated,
+        [bill_entry(b) for b in active[:60]],
+    )
+    for rid, rule in labels.items():
+        with_rule = [b for b in active if any(r == rid for r, _ in facts[b["id"]]["powers"])]
+        _atom(
+            ctx,
+            f"feeds/powers/{rid}.xml",
+            f"billwatch: {_short_plain(rule)}",
+            f"flags/{rid}/",
+            updated,
+            [bill_entry(b) for b in with_rule[:60]],
+        )
 
     entries = []
     for d in deadlines:
@@ -854,6 +956,24 @@ def _deadline_list(deadlines, facts, compact: bool = False) -> str:
             f"<a href='{e(d['url'])}'>Make a submission</a></p></div></li>"
         )
     return f"<ul class='deadlines'>{''.join(rows)}</ul>"
+
+
+def _other_inquiries_block(others) -> str:
+    if not others:
+        return ""
+    rows = []
+    for d in others:
+        dt = datetime.fromisoformat(d["submissions_close"])
+        rows.append(
+            f"<li><p class='date'><span class='day'>{dt.day} {dt:%b}</span><span class='year'>{dt:%Y}</span></p>"
+            f"<div><a class='title' href='{e(d['url'])}'>{e(d['title'])}</a>"
+            f"<p class='meta'>{_plural(d['days_left'], 'day')} left · <span class='committee'>{e(d['committee'])}</span></p></div></li>"
+        )
+    return (
+        "<h2>Other open inquiries</h2><p class='section-note'>These inquiries are open for views. "
+        "They are about a topic, or billwatch could not link them to a bill.</p>"
+        f"<ul class='deadlines'>{''.join(rows)}</ul>"
+    )
 
 
 def _late_list(late, by_id, facts, labels) -> str:
@@ -1028,7 +1148,15 @@ def _rights_block(f: dict) -> str:
     )
 
 
-def _flag_groups(flags, labels) -> str:
+def _clause_html(text: str) -> str:
+    """Clause text, unchanged, with a line break before each subsection like "(2)"."""
+    out = e(text)
+    out = re.sub(r"\s(\(\d+[A-Z]?\))\s", r"<br><br>\1 ", out)
+    return re.sub(r"\s(\([a-z]{1,4}\))\s", r"<br>\1 ", out)
+
+
+def _flag_groups(flags, labels, clause_texts=None) -> str:
+    clause_texts = clause_texts or {}
     groups: dict[str, list[dict]] = {}
     for fl in flags:
         groups.setdefault(fl["rule"], []).append(fl)
@@ -1038,7 +1166,14 @@ def _flag_groups(flags, labels) -> str:
         plain = rule.plain if rule and rule.plain else fs[0]["label"].lower()
         quotes = "".join(
             f"<li><p class='flag-ref'><strong>{e(fl['ref'])}</strong> {e(re.sub(r'\s*\(new s [^)]*\)', '', fl['heading']))}</p>"
-            f"<blockquote>{e(fl['quote'])}</blockquote></li>"
+            f"<blockquote>{e(fl['quote'])}</blockquote>"
+            + (
+                f"<details class='full'><summary>Show the full clause</summary>"
+                f"<div class='clause'>{_clause_html(clause_texts[fl['ref']])}</div></details>"
+                if fl["ref"] in clause_texts
+                else ""
+            )
+            + "</li>"
             for fl in fs[:QUOTES_PER_RULE]
         )
         also = ""
@@ -1095,6 +1230,7 @@ _NAV = (
     ("powers", "Powers", "flags/"),
     ("guide", "How to read this", "guide/"),
     ("about", "About", "about/"),
+    ("updates", "Get updates", "updates/"),
 )
 
 
@@ -1487,6 +1623,11 @@ details.flag[open] { padding-bottom: 0.75rem; }
 .sources p { line-height: 1.9; }
 
 .term { color: var(--ink-2); font-size: 0.9em; }
+details.full { margin: 0.35rem 0 0 1.75rem; }
+details.full > summary { font-size: 0.9rem; }
+.clause { font-family: var(--serif); font-size: 1rem; line-height: 1.55; max-width: 68ch;
+  margin-top: 0.4rem; padding-top: 0.4rem; border-top: 1px solid var(--rule); }
+ul.feeds li { padding: 0.3rem 0; }
 .ext { display: inline-block; margin-left: 0.15em; font-size: 0.8em; text-decoration: none; }
 .rights-line { margin: 1rem 0 0; }
 .found-list strong { font-variant-numeric: tabular-nums; }

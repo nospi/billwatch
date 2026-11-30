@@ -286,3 +286,32 @@ def test_parse_inquiry_joint_page_reads_dates_from_sentences():
         "Accepting Submissions",
     )
     assert inq.committee == "Public Accounts and Audit"
+
+
+def test_inquiry_links_use_the_bills_core_name():
+    from billwatch import links
+
+    titles = {
+        "r7454": "Australian Criminal Intelligence Commission Bill 2026",
+        "s1529": "Commonwealth Electoral Amendment Bill 2026",
+        "r7563": "Cash is King Bill 2026",
+    }
+    review = "Review of the Australian Criminal Intelligence Commission Reform Package 2026"
+    assert links.match_bills(review, titles) == ["r7454"]
+    # A bare "... Amendment" stem is shared by many bills, so it must not link.
+    other = "Commonwealth Electoral Amendment (Banning Fossil Fuel Donations) Bill 2026"
+    assert links.match_bills(other, titles) == []
+    assert links.match_bills("Cash is King Bill 2026", titles) == ["r7563"]
+
+
+def test_derivative_use_rule_matches():
+    rules = analyse.load_rules()
+    c = [
+        clauses.Clause(
+            "cl 109",
+            "Meaning of derivative material",
+            "",
+            ["Derivative material is evidence obtained as a result of compelled material."],
+        )
+    ]
+    assert {h.rule for h in analyse.flag(c, rules)} >= {"derivative-use"}

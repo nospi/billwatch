@@ -92,6 +92,15 @@ rules:
       - unauthorised disclosure
       - secrecy
 
+  - id: derivative-use
+    label: Derivative use of compelled answers
+    plain: "using forced answers to find other evidence (derivative use)"
+    weight: 2
+    why: "Answers a person was forced to give may be used to find other evidence against them."
+    patterns:
+      - derivative (material|use|evidence|information)
+      - (use|used) .{0,60}to (obtain|find|derive|gather) .{0,40}(other )?evidence
+
   - id: reverse-burden
     label: Reverse burden of proof
     plain: "making the accused person prove a matter (reverse burden of proof)"

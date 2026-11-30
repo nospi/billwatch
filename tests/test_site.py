@@ -229,3 +229,22 @@ def test_updates_feeds_full_clause_and_other_inquiries(tmp_path, monkeypatch):
     deadlines = (out / "deadlines" / "index.html").read_text()
     assert "Other open inquiries" in deadlines and "Inquiry into something else" in deadlines
     assert "New this fortnight" in (out / "index.html").read_text()
+
+
+def test_analytics_off_by_default_and_on_when_given(tmp_path, monkeypatch):
+    store, rules = _store(tmp_path, monkeypatch)
+    out = tmp_path / "off"
+    site.build(store, rules, out, "https://example.test", search=False)
+    assert "data-website-id" not in (out / "index.html").read_text()
+    assert "umami" not in (out / "_headers").read_text()
+    assert "Visits" not in (out / "about" / "index.html").read_text()
+
+    out = tmp_path / "on"
+    src = "https://umami.example/stats.js"
+    site.build(store, rules, out, "https://example.test", search=False, analytics=(src, "abc-123"))
+    page = (out / "index.html").read_text()
+    assert f'<script defer src="{src}" data-website-id="abc-123"></script>' in page
+    headers = (out / "_headers").read_text()
+    assert "script-src 'self' https://umami.example 'wasm-unsafe-eval'" in headers
+    assert "connect-src 'self' https://umami.example;" in headers
+    assert "Visits" in (out / "about" / "index.html").read_text()

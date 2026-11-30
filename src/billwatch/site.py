@@ -8,7 +8,8 @@ serious, is it law yet, what can I do, where is the proof.
 
 Every value from APH is HTML-escaped. Links are relative, so the output works at any
 address and from a local folder. Pages have no inline scripts, so a strict
-Content-Security-Policy (see _HEADERS) applies. Each page carries the APH attribution
+Content-Security-Policy (see _HEADERS) applies. Analytics are off unless the caller
+gives an Umami script address and website ID; then that origin joins the CSP. Each page carries the APH attribution
 that the CC BY-NC-ND 4.0 licence needs, and the billwatch disclaimer.
 """
 
@@ -52,8 +53,19 @@ def e(value) -> str:
     return "" if value is None else html.escape(str(value), quote=True)
 
 
-def build(store, rules, out: Path, base_url: str = DEFAULT_BASE_URL, search: bool = True) -> dict:
-    """Write the whole site to `out` (replacing it). Returns counts for the caller."""
+def build(
+    store,
+    rules,
+    out: Path,
+    base_url: str = DEFAULT_BASE_URL,
+    search: bool = True,
+    analytics: tuple[str, str] | None = None,
+) -> dict:
+    """Write the whole site to `out` (replacing it). Returns counts for the caller.
+
+    `analytics` is an optional (Umami script URL, website ID) pair. Off by default, so a
+    self-hosted copy never reports to anyone.
+    """
     # The JSON shapes are the CLI's `--json` shapes; import here to avoid a cycle.
     from . import cli
 
@@ -70,7 +82,7 @@ def build(store, rules, out: Path, base_url: str = DEFAULT_BASE_URL, search: boo
     fonts = resources.files("billwatch").joinpath("static", "fonts")
     for f in fonts.iterdir():
         (out / "assets" / "fonts" / f.name).write_bytes(f.read_bytes())
-    (out / "_headers").write_text(_HEADERS)
+    (out / "_headers").write_text(_headers(analytics))
     (out / "robots.txt").write_text(f"User-agent: *\nAllow: /\nSitemap: {base_url}/sitemap.xml\n")
 
     labels = {r.id: r for r in rules}
@@ -89,7 +101,7 @@ def build(store, rules, out: Path, base_url: str = DEFAULT_BASE_URL, search: boo
     others = _other_inquiries(store, cli)
     open_inquiry = {x["id"]: d for d in deadlines for x in d["bills"]}
     facts = {b["id"]: _facts(b, full[b["id"]], labels, open_inquiry.get(b["id"])) for b in bills}
-    ctx = _Ctx(out, now, base_url, search)
+    ctx = _Ctx(out, now, base_url, search, analytics)
     ctx.labels = labels
 
     _index(ctx, bills, facts, deadlines, amended)
@@ -265,8 +277,9 @@ def _step(b: dict) -> int:
 
 
 class _Ctx:
-    def __init__(self, out: Path, now: datetime, base_url: str, search: bool):
+    def __init__(self, out: Path, now: datetime, base_url: str, search: bool, analytics=None):
         self.out, self.now, self.base_url, self.search = out, now, base_url.rstrip("/"), search
+        self.analytics = analytics
         self.pages: list[str] = []
 
     def write(self, path: str, title: str, body: str, description: str = "", section: str = ""):
@@ -710,6 +723,12 @@ new appears, the app shows it. Free feed reader apps include
 
 
 def _about_page(ctx):
+    visits = (
+        "<h2>Visits</h2>\n<p>We count visits with Umami. It sets no cookies. It does not "
+        "store who you are. We use the counts only to see which pages people read.</p>\n"
+        if ctx.analytics
+        else ""
+    )
     body = f"""
 <h1>About billwatch</h1>
 <p class="lede">billwatch is a free, open-source tool. It reads the bills on the Parliament
@@ -722,7 +741,7 @@ the government, or any party. It does not give legal advice.</p>
 <h2>How it is updated</h2>
 <p>A scheduled job reads the Parliament website twice a day and rebuilds this site. The date of
 the last update is at the bottom of every page.</p>
-<h2>What it does not do</h2>
+{visits}<h2>What it does not do</h2>
 <ul>
   <li>It does not cover state or territory parliaments.</li>
   <li>It does not show which amendment changed which clause.</li>
@@ -1317,6 +1336,11 @@ def _layout(root, title, body, description, ctx, section) -> str:
         for key, label, href in _NAV
     )
     header_search = "" if section in ("search", "home") else _search_form("header")
+    stats = (
+        f'\n<script defer src="{e(ctx.analytics[0])}" data-website-id="{e(ctx.analytics[1])}"></script>'
+        if ctx.analytics
+        else ""
+    )
     return f"""<!DOCTYPE html>
 <html lang="en-AU">
 <head>
@@ -1328,7 +1352,7 @@ def _layout(root, title, body, description, ctx, section) -> str:
 <link rel="preload" href="{{root}}assets/fonts/newsreader.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="{{root}}assets/fonts/atkinson.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{{root}}assets/style.css">
-<script src="{{root}}assets/site.js" defer></script>
+<script src="{{root}}assets/site.js" defer></script>{stats}
 <link rel="alternate" type="application/atom+xml" title="Bill activity" href="{{root}}feeds/bills.xml">
 <link rel="alternate" type="application/atom+xml" title="Submission deadlines" href="{{root}}feeds/deadlines.xml">
 </head>
@@ -1391,6 +1415,24 @@ def _human(iso: str | None) -> str:
 
 
 # -------------------------------------------------------------------- static
+
+
+def _origin(url: str) -> str:
+    m = re.match(r"https://[^/?#\s;']+", url)
+    if not m:
+        raise ValueError(f"Analytics script must be an https:// address: {url!r}")
+    return m.group(0)
+
+
+def _headers(analytics: tuple[str, str] | None) -> str:
+    """The _headers file. An analytics origin may load its script and receive its pings."""
+    if not analytics:
+        return _HEADERS
+    o = _origin(analytics[0])
+    return _HEADERS.replace("script-src 'self'", f"script-src 'self' {o}").replace(
+        "connect-src 'self'", f"connect-src 'self' {o}"
+    )
+
 
 _HEADERS = """/*
   X-Content-Type-Options: nosniff

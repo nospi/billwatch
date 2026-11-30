@@ -118,6 +118,7 @@ def build(store, rules, out: Path, base_url: str = DEFAULT_BASE_URL, search: boo
             {c["ref"]: c["text"] for c in chunks},
             short,
             heads,
+            _facts_grid(in_short.key_facts(b, chunks)),
         )
         if b["id"] in amended:
             _changes_page(ctx, b, *amended[b["id"]], labels)
@@ -315,13 +316,13 @@ def _index(ctx, bills, facts, deadlines, amended):
 
 <section aria-labelledby="h-new">
   <h2 id="h-new">New this fortnight</h2>
-  {_bill_rows(new[:10], facts, ctx.labels) if new else _empty("No new bills in the last 14 days. Parliament may not be sitting.")}
+  {_bill_rows(new[:6], facts, ctx.labels, rail_kind="date") if new else _empty("No new bills in the last 14 days. Parliament may not be sitting.")}
   <p class="more"><a href="{{root}}updates/">Get new bills as they appear</a></p>
 </section>
 
 <section aria-labelledby="h-watch">
   <h2 id="h-watch">Not law yet: bills with the most kinds of power</h2>
-  {_bill_rows(watch[:8], facts, ctx.labels) if watch else _empty("No bill before Parliament has clauses that billwatch checks for.")}
+  {_bill_rows(watch[:6], facts, ctx.labels) if watch else _empty("No bill before Parliament has clauses that billwatch checks for.")}
   <p class="more"><a href="{{root}}bills/">All {len(bills)} bills</a></p>
 </section>
 
@@ -350,7 +351,7 @@ narrow the list by status, power or bill type, <a href="{{root}}search/">use sea
     ctx.write("bills/", "All bills", body, "Every bill billwatch has read.", "bills")
 
 
-def _bill_page(ctx, b, j, f, amended, labels, clause_texts=None, short=None, heads=None):
+def _bill_page(ctx, b, j, f, amended, labels, clause_texts=None, short=None, heads=None, grid=None):
     bid = b["id"]
     filters = _pagefind_filters(b, f, labels)
     who = j["sponsor_or_portfolio"]
@@ -368,7 +369,7 @@ def _bill_page(ctx, b, j, f, amended, labels, clause_texts=None, short=None, hea
         + (f" · last activity {e(_human(b['activity']))}" if b["activity"] else "")
         + f" · <a href='{e(j['url'])}' data-pagefind-ignore>Official bill page</a></p>",
         _track(f),
-        (f"<p class='in-short'><strong>In short:</strong> {' '.join(short)}</p>" if short else ""),
+        grid or "",
         _contents_block(heads or []),
         _summary_block(j),
         "<div class='glance'>",
@@ -926,23 +927,36 @@ def _plural(n: int, word: str, plural: str | None = None) -> str:
     return f"{n} {word if n == 1 else (plural or word + 's')}"
 
 
-def _bill_rows(bills, facts, labels) -> str:
+def _bill_rows(bills, facts, labels, rail_kind: str = "powers") -> str:
+    """Bill rows with a left column: the number of kinds of power, or the date introduced."""
     rows = []
     for b in bills:
         f = facts[b["id"]]
+        n = len(f["powers"])
+        first = (b["progress"] or [{}])[0].get("date")
+        if rail_kind == "date" and first:
+            d = datetime.strptime(first, "%d %b %Y")
+            rail = (
+                f"<p class='rail'><span class='big'>{d.day} {d:%b}</span>"
+                "<span class='small'>introduced</span></p>"
+            )
+        elif n:
+            label = "kind of power" if n == 1 else "kinds of power"
+            rail = f"<p class='rail'><span class='big'>{n}</span><span class='small'>{label}</span></p>"
+        else:
+            rail = "<p class='rail none'><span class='big'>–</span><span class='small'>none found</span></p>"
         bits = [e(f["status"])]
-        if f["powers"]:
-            bits.append(_plural(len(f["powers"]), "kind of power", "kinds of power"))
+        if rail_kind == "date" and n:
+            bits.append(_plural(n, "kind of power", "kinds of power"))
         if f["limited"]:
-            who = "government says" if f["kind"].startswith("Government") else "its statement says"
-            bits.append(f"limits {_plural(len(f['limited']), 'right')}, {who}")
+            bits.append(f"limits {_plural(len(f['limited']), 'right')}")
         if f["inquiry"]:
             bits.append("<span class='tag urgent'>Open for submissions</span>")
         rows.append(
-            f"<li><a class='title' href='{{root}}bills/{e(b['id'])}/'>{e(b['title'])}</a>"
-            f"<p class='meta'>{' · '.join(bits)}</p></li>"
+            f"<li>{rail}<div><a class='title' href='{{root}}bills/{e(b['id'])}/'>{e(b['title'])}</a>"
+            f"<p class='meta'>{' · '.join(bits)}</p></div></li>"
         )
-    return f"<ul class='bills'>{''.join(rows)}</ul>"
+    return f"<ul class='bills rows'>{''.join(rows)}</ul>"
 
 
 def _deadline_list(deadlines, facts, compact: bool = False) -> str:
@@ -1001,10 +1015,11 @@ def _late_list(late, by_id, facts, labels) -> str:
         names = "; ".join(_short_plain(labels[r]) for r in rules[:1] if r in labels)
         more = f" (+{len(rules) - 1} more)" if len(rules) > 1 else ""
         rows.append(
-            f"<li><a class='title' href='{{root}}bills/{e(bid)}/changes/'>{e(b['title'])}</a>"
-            f"<p class='meta'>{e(facts[bid]['status'])} · added clauses about {e(names)}{more}</p></li>"
+            f"<li><p class='rail'><span class='big'>+{len(rules)}</span><span class='small'>added late</span></p>"
+            f"<div><a class='title' href='{{root}}bills/{e(bid)}/changes/'>{e(b['title'])}</a>"
+            f"<p class='meta'>{e(facts[bid]['status'])} · added clauses about {e(names)}{more}</p></div></li>"
         )
-    return f"<ul class='bills'>{''.join(rows)}</ul>"
+    return f"<ul class='bills rows'>{''.join(rows)}</ul>"
 
 
 def _track(f: dict) -> str:
@@ -1060,36 +1075,53 @@ def _committee(name: str | None) -> str:
 
 
 def _found_block(f: dict, labels: dict, bid: str) -> str:
-    powers = f["powers"]
+    # Ranked bars: largest clause count first, one hue, the count as text beside each bar.
+    powers = sorted(f["powers"], key=lambda p: -p[1])
+    total = sum(n for _, n in powers)
     if powers:
-        lead = f"Clauses about <strong>{_plural(len(powers), 'kind of power', 'kinds of power')}</strong>."
+        lead = (
+            f"<strong>{_plural(len(powers), 'kind of power', 'kinds of power')}</strong>, "
+            f"in {_plural(total, 'clause')}."
+        )
     else:
         lead = "No clauses matched billwatch's checks."
+    biggest = max((n for _, n in powers), default=1)
+
+    def row(r, n):
+        name = e(_short_plain(labels[r], cap=True)) if r in labels else e(r)
+        width = max(4, round(100 * n / biggest))
+        return (
+            f"<li><a href='#flag-{e(r)}'><span class='bar-name'>{name}</span>"
+            f"<span class='bar-track' aria-hidden='true'><span class='bar' style='width:{width}%'></span></span>"
+            f"<span class='bar-n'>{_plural(n, 'clause')}</span></a></li>"
+        )
+
+    top, rest = powers[:5], powers[5:]
+    listing = ""
+    if top:
+        listing = f"<ul class='bars'>{''.join(row(r, n) for r, n in top)}</ul>"
+    if rest:
+        listing += (
+            f"<details class='more-powers'><summary>Show {len(rest)} more</summary>"
+            f"<ul class='bars'>{''.join(row(r, n) for r, n in rest)}</ul></details>"
+        )
     rights = ""
     if f["limited"]:
         who = (
-            "The government's own statement"
+            "The government says"
             if f["kind"].startswith("Government")
-            else "The bill's own statement"
+            else "The bill's statement says"
+        )
+        shown = f["limited"][:6]
+        tags = "".join(f"<li>{e(_RIGHT_PLAIN.get(r, r))}</li>" for r in shown)
+        more = (
+            f"<li class='more-tag'><a href='#rights'>+{len(f['limited']) - 6} more</a></li>"
+            if len(f["limited"]) > 6
+            else ""
         )
         rights = (
-            f"<p class='rights-line'>{who} says the bill limits "
-            f"<strong>{_plural(len(f['limited']), 'human right')}</strong>. "
-            "<a href='#rights'>Which rights?</a></p>"
-        )
-
-    def item(r, n):
-        plain = _plain_html(labels[r]) if r in labels else e(r)
-        return f"<li><a href='#flag-{e(r)}'><strong>{_plural(n, 'clause')}</strong> about {plain}</a></li>"
-
-    top, rest = powers[:4], powers[4:]
-    listing = ""
-    if top:
-        listing = f"<ul class='found-list'>{''.join(item(r, n) for r, n in top)}</ul>"
-    if rest:
-        listing += (
-            f"<details class='more-powers'><summary>Show {len(rest)} more kinds of power</summary>"
-            f"<ul class='found-list'>{''.join(item(r, n) for r, n in rest)}</ul></details>"
+            f"<p class='rights-lead'>{who} it limits <strong>{_plural(len(f['limited']), 'human right')}</strong>:</p>"
+            f"<ul class='tags'>{tags}{more}</ul>"
         )
     return (
         "<section class='found-block' aria-labelledby='h-found'>"
@@ -1125,6 +1157,13 @@ def _action_block(f: dict, j: dict) -> str:
         "<aside class='act' aria-labelledby='h-act' data-pagefind-ignore>"
         f"<h2 id='h-act'>What you can do</h2>{main}{second}</aside>"
     )
+
+
+def _facts_grid(facts: list[tuple[str, str]]) -> str:
+    if not facts:
+        return ""
+    cells = "".join(f"<div><dt>{e(k)}</dt><dd>{v}</dd></div>" for k, v in facts)
+    return f"<dl class='facts-grid' aria-label='Key facts'>{cells}</dl>"
 
 
 def _contents_block(heads: list[dict]) -> str:
@@ -1660,6 +1699,47 @@ details.flag[open] { padding-bottom: 0.75rem; }
 .sources p { line-height: 1.9; }
 
 .term { color: var(--ink-2); font-size: 0.9em; }
+/* Key facts grid */
+.facts-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0;
+  margin: 1.75rem 0 2rem; border-top: 1px solid var(--rule-strong); border-bottom: 1px solid var(--rule); }
+.facts-grid > div { padding: 0.75rem 1.25rem 0.85rem 0; }
+.facts-grid dt { font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em;
+  color: var(--ink-2); margin-bottom: 0.3rem; }
+.facts-grid dd { margin: 0; font-family: var(--serif); font-size: 1.15rem; line-height: 1.3; }
+.fact-note { font-family: var(--sans); font-size: 0.85rem; color: var(--ink-2); }
+.facts-grid cite.act-name { font-size: 1.05rem; }
+
+/* Ranked bars: one hue, the count as text (dataviz: thin marks, 4px rounded data end) */
+:root { --bar: oklch(52% 0.11 255); }
+@media (prefers-color-scheme: dark) { :root { --bar: oklch(64% 0.11 255); } }
+ul.bars { list-style: none; padding: 0; margin: 0.5rem 0 0.25rem; }
+ul.bars li a { display: grid; grid-template-columns: minmax(0, 1fr) 9rem 5.5rem; gap: 1rem;
+  align-items: center; padding: 0.45rem 0; color: var(--ink); text-decoration: none;
+  border-bottom: 1px solid var(--rule); }
+ul.bars li:last-child a { border-bottom: 0; }
+ul.bars li a:hover .bar-name { color: var(--accent); text-decoration: underline; }
+.bar-track { height: 10px; }
+.bar { display: block; height: 10px; background: var(--bar); border-radius: 0 4px 4px 0; }
+.bar-n { font-size: 0.9rem; color: var(--ink-2); font-variant-numeric: tabular-nums; text-align: right; }
+.facts { font-size: 1.15rem; }
+
+/* Rights tags */
+.rights-lead { margin: 1.25rem 0 0.4rem; }
+ul.tags { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 0.4rem; }
+ul.tags li { border: 1px solid var(--rule-strong); border-radius: 999px; padding: 0.1rem 0.7rem;
+  font-size: 0.9rem; }
+ul.tags li.more-tag { border-style: dashed; }
+
+/* Rows with a number column */
+ul.rows > li { display: grid; grid-template-columns: 6.5rem 1fr; gap: 1.25rem; }
+.rail { margin: 0; display: flex; flex-direction: column; font-family: var(--serif); }
+.rail .big { font-size: 1.6rem; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.rail .small { color: var(--ink-2); font-family: var(--sans); font-size: 0.8rem; line-height: 1.2; }
+.rail.none .big { color: var(--ink-2); font-weight: 400; }
+
+/* Rhythm: generous between sections, tight inside */
+main > section + section, .glance + h2 { margin-top: 3.5rem; }
+
 .contents { margin: 0 0 1rem; }
 .contents h2 { font-size: 1.25rem; border-top: 0; margin: 0 0 0.25rem; padding-top: 0; }
 .contents-list { list-style: none; padding: 0; margin: 0.25rem 0 0; max-width: 46rem; }
@@ -1685,6 +1765,9 @@ ul.feeds li { padding: 0.3rem 0; }
 
 /* Small screens */
 @media (max-width: 40rem) {
+  ul.bars li a { grid-template-columns: minmax(0, 1fr) 4.5rem; }
+  .bar-track { display: none; }
+  ul.rows > li { grid-template-columns: 4.5rem 1fr; gap: 0.75rem; }
   .track { grid-template-columns: 1fr; gap: 0.1rem; }
   .track li { padding: 0 0 0 1.6rem; }
   .track li::before { top: 0; bottom: 0; left: 0.33rem; right: auto; width: 2px; height: auto; }

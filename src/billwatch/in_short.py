@@ -176,3 +176,59 @@ def sentences(
     if changed_link:
         out.append(f"<a href='{changed_link}'>It changed after it was introduced</a>.")
     return out
+
+
+def key_facts(bill: dict, chunks: list[dict]) -> list[tuple[str, str]]:
+    """The same facts as `sentences`, as (label, HTML value) pairs for a facts grid."""
+    s = structure(chunks)
+    facts = []
+    if s["new_act"]:
+        value = f"New law: <cite class='act-name'>{e(s['new_act'])}</cite>"
+        if s["new_act"].startswith("Appropriation"):
+            value += "<br><span class='fact-note'>Allows the government to spend money</span>"
+        elif s["changed"]:
+            value += f"<br><span class='fact-note'>Also changes {_plural(len(s['changed']), 'other law')}</span>"
+        facts.append(("What it does", value))
+    elif s["changed"]:
+        names = ", ".join(f"<cite class='act-name'>{e(n)}</cite>" for n in s["changed"][:2])
+        more = f" and {len(s['changed']) - 2} more" if len(s["changed"]) > 2 else ""
+        value = f"Changes {_plural(len(s['changed']), 'law')}<br><span class='fact-note'>{names}{more}</span>"
+        facts.append(("What it does", value))
+    elif s["items"]:
+        facts.append(("What it does", "Changes other laws"))
+    if s["repealed"]:
+        facts.append(("Ends (repeals)", _plural(len(s["repealed"]), "law")))
+    if s["new_act"]:
+        facts.append(("Size", _plural(s["clauses"], "clause")))
+    elif s["items"]:
+        facts.append(
+            (
+                "Size",
+                f"{_plural(s['items'], 'change')}<br><span class='fact-note'>in {_plural(s['schedules'], 'schedule')}</span>",
+            )
+        )
+    who = bill.get("who")
+    if bill.get("type") == "Government" and who:
+        facts.append(
+            ("Brought by", f"A minister<br><span class='fact-note'>{e(who)} portfolio</span>")
+        )
+    elif who:
+        facts.append(
+            (
+                "Brought by",
+                f"{e(person(who))}<br><span class='fact-note'>Private member's bill</span>",
+            )
+        )
+    progress = bill.get("progress") or []
+    if progress:
+        first = progress[0]
+        house = {"House of Representatives": "House", "Senate": "Senate"}.get(
+            first["chamber"], first["chamber"]
+        )
+        facts.append(
+            (
+                "Introduced",
+                f"{e(_date(first['date']))}<br><span class='fact-note'>in the {e(house)}</span>",
+            )
+        )
+    return facts

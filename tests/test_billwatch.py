@@ -397,3 +397,28 @@ def test_in_short_budget_and_short_new_law():
         _chunk("cl 3", "Australia Day", "", "x"),
     ]
     assert in_short.structure(short)["new_act"] == "Australia Day Act 2025"
+
+
+def test_headings_skip_contents_inserted_parts_and_mark_generic():
+    paras = [
+        "Contents",
+        "Schedule 1—Regulatory powers amendments\t3",
+        "1  Short title",
+        "This Act is the Example Act.",
+        "Schedule 1—Regulatory powers amendments",
+        "Example Act 2000",
+        "1  After Part VI",
+        "Insert:",
+        "Part VIA—Regulatory powers",
+        "Schedule 2—Amendments",
+        "Part 1—Administrative inquiries",
+        "1  Section 5",
+        "Part 2—Application, saving and transitional provisions",
+    ]
+    got = [(h["kind"], h["num"], h["title"], h["generic"]) for h in clauses.headings(paras)]
+    assert got == [
+        ("Schedule", "1", "Regulatory powers amendments", False),
+        ("Schedule", "2", "Amendments", True),
+        ("Part", "1", "Administrative inquiries", False),
+        ("Part", "2", "Application, saving and transitional provisions", True),
+    ]

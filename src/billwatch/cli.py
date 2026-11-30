@@ -329,7 +329,7 @@ def _sync_versions(store, client, rules, page: aph.BillPage) -> list[str]:
         paras = docx.paragraphs(data)
         parts = clauses.split(paras) if v.kind == "bill" else clauses.em_chunks(paras)
         previous = store.versions(page.id, "bill") if v.kind == "bill" else []
-        store.add_version(
+        vid = store.add_version(
             {
                 "bill_id": page.id,
                 "kind": v.kind,
@@ -341,6 +341,8 @@ def _sync_versions(store, client, rules, page: aph.BillPage) -> list[str]:
             },
             [_chunk(c) for c in parts],
         )
+        if v.kind == "bill":
+            store.replace_headings(vid, clauses.headings(paras))
         if previous:
             old = store.chunks(previous[-1]["id"])
             cmp = diff.compare(old, [_chunk(c) for c in parts], rules)
@@ -851,6 +853,8 @@ def reindex():
         paras = docx.paragraphs(client.download(v["url"]))
         parts = clauses.split(paras) if v["kind"] == "bill" else clauses.em_chunks(paras)
         store.replace_chunks(v["id"], [_chunk(c) for c in parts])
+        if v["kind"] == "bill":
+            store.replace_headings(v["id"], clauses.headings(paras))
     console.print(f"Reindexed {len(versions)} versions. Run `billwatch analyse --all` next.")
 
 

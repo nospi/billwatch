@@ -141,3 +141,47 @@ def em_chunks(paragraphs: list[str], words: int = 250) -> list[Clause]:
         current.lines.append(para)
         count += len(para.split())
     return chunks
+
+
+# Headings that say nothing about what a bill does.
+_GENERIC = re.compile(
+    r"(?i)^(preliminary|miscellaneous|general|definitions|interpretation|amendments?|"
+    r"main amendments|other amendments|consequential amendments|consequential and transitional .*|"
+    r"(application|transitional|saving)\b.*|"
+    r"repeals?|.*amendments of other acts)$"
+)
+
+
+def headings(paragraphs: list[str]) -> list[dict]:
+    """The Chapter, Part and Schedule headings of a bill, in order, without the contents table.
+
+    Drafters write these titles to describe each part, so together they show what a bill
+    does in its own words. `generic` marks titles like "Preliminary" or "Amendments".
+    """
+    start = _body_start(paragraphs) or 0
+    out: list[dict] = []
+    seen: set[tuple] = set()
+    in_schedule = False
+    for line in paragraphs[start:]:
+        if _TOC_TAIL.search(line):
+            continue
+        m = _SCHEDULE.match(line)
+        kind, num, title = ("Schedule", m.group(1), m.group(2)) if m else (None, None, None)
+        if not m and (m := _STRUCT.match(line)) and m.group(1) in ("Chapter", "Part"):
+            kind, num, title = m.group(1), m.group(2), m.group(3)
+        if not kind:
+            continue
+        in_schedule = in_schedule or kind == "Schedule"
+        # Inside a schedule, a Part like "Part VIA" or "Part 4A" is being inserted into
+        # another Act; the bill's own Parts there are numbered 1, 2, 3.
+        if in_schedule and kind == "Part" and not num.isdigit():
+            continue
+        title = title.strip()
+        key = (kind, num, title)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(
+            {"kind": kind, "num": num, "title": title, "generic": bool(_GENERIC.match(title))}
+        )
+    return out

@@ -96,7 +96,7 @@ def build(store, rules, out: Path, base_url: str = DEFAULT_BASE_URL, search: boo
     _bills_list(ctx, bills, facts)
     plain_names = {rid: _short_plain(r) for rid, r in labels.items()}
     for b in bills:
-        chunks = _bill_chunks(store, b)
+        chunks, heads = _bill_text(store, b)
         a = amended.get(b["id"])
         changed = a and sum(a[2].counts().values())
         short = in_short.sentences(
@@ -117,6 +117,7 @@ def build(store, rules, out: Path, base_url: str = DEFAULT_BASE_URL, search: boo
             labels,
             {c["ref"]: c["text"] for c in chunks},
             short,
+            heads,
         )
         if b["id"] in amended:
             _changes_page(ctx, b, *amended[b["id"]], labels)
@@ -162,13 +163,13 @@ def _other_inquiries(store, cli) -> list[dict]:
     return rows
 
 
-def _bill_chunks(store, b: dict) -> list[dict]:
-    """Clauses of the bill text that the flags were found in (latest version)."""
+def _bill_text(store, b: dict) -> tuple[list[dict], list[dict]]:
+    """Clauses and headings of the bill text that the flags were found in (latest version)."""
     v = store.version(b["bill_doc"]) if b["bill_doc"] else None
     if v is None:
         versions = store.versions(b["id"], "bill")
         v = versions[-1] if versions else None
-    return store.chunks(v["id"]) if v else []
+    return (store.chunks(v["id"]), store.headings(v["id"])) if v else ([], [])
 
 
 # Official status -> what a visitor understands.
@@ -349,7 +350,7 @@ narrow the list by status, power or bill type, <a href="{{root}}search/">use sea
     ctx.write("bills/", "All bills", body, "Every bill billwatch has read.", "bills")
 
 
-def _bill_page(ctx, b, j, f, amended, labels, clause_texts=None, short=None):
+def _bill_page(ctx, b, j, f, amended, labels, clause_texts=None, short=None, heads=None):
     bid = b["id"]
     filters = _pagefind_filters(b, f, labels)
     who = j["sponsor_or_portfolio"]
@@ -366,8 +367,10 @@ def _bill_page(ctx, b, j, f, amended, labels, clause_texts=None, short=None):
         f"<p class='status-line'><strong>{e(f['status'])}</strong>"
         + (f" · last activity {e(_human(b['activity']))}" if b["activity"] else "")
         + f" · <a href='{e(j['url'])}' data-pagefind-ignore>Official bill page</a></p>",
-        (f"<p class='in-short'><strong>In short:</strong> {' '.join(short)}</p>" if short else ""),
         _track(f),
+        (f"<p class='in-short'><strong>In short:</strong> {' '.join(short)}</p>" if short else ""),
+        _contents_block(heads or []),
+        _summary_block(j),
         "<div class='glance'>",
         _found_block(f, labels, bid),
         _action_block(f, j),
@@ -380,11 +383,6 @@ def _bill_page(ctx, b, j, f, amended, labels, clause_texts=None, short=None):
         ),
         _rights_block(f),
     ]
-    if j["summary"]:
-        parts.append(
-            "<details class='section' id='summary'><summary><h2>Official summary</h2></summary>"
-            f"<p class='official'>{e(j['summary'])}</p></details>"
-        )
     if j["progress"]:
         rows = "".join(
             f"<tr><td class='nowrap'>{e(s['date'])}</td><td>{e(_event(s['event']))}</td>"
@@ -1129,6 +1127,40 @@ def _action_block(f: dict, j: dict) -> str:
     )
 
 
+def _contents_block(heads: list[dict]) -> str:
+    """The bill's own descriptive headings: what each Part or Schedule is about."""
+    if not any(not h["generic"] for h in heads):
+        return ""
+    items, in_schedule = [], False
+    for h in heads:
+        in_schedule = in_schedule or h["kind"] == "Schedule"
+        if h["generic"]:
+            continue
+        sub = " class='sub'" if in_schedule and h["kind"] == "Part" else ""
+        items.append(
+            f"<li{sub}><span class='num'>{e(h['kind'])} {e(h['num'])}</span> "
+            f"<span class='official-list'>{e(h['title'])}</span></li>"
+        )
+    return (
+        "<section class='contents' aria-labelledby='contents'>"
+        "<h2 id='contents'>What's in it</h2>"
+        "<p class='section-note'>The bill's own headings, quoted.</p>"
+        f"<ul class='contents-list'>{''.join(items)}</ul></section>"
+    )
+
+
+def _summary_block(j: dict) -> str:
+    if not j["summary"]:
+        return (
+            "<p class='meta' id='summary'>The Parliament website has not published a summary "
+            "for this bill yet.</p>"
+        )
+    return (
+        "<details class='official-summary' id='summary'><summary>Official summary</summary>"
+        f"<p class='official'>{e(j['summary'])}</p></details>"
+    )
+
+
 def _rights_block(f: dict) -> str:
     head = "<h2 id='rights'>Human rights</h2>"
     link = "<a href='{root}guide/#soc'>What is a Statement of Compatibility?</a>"
@@ -1628,6 +1660,17 @@ details.flag[open] { padding-bottom: 0.75rem; }
 .sources p { line-height: 1.9; }
 
 .term { color: var(--ink-2); font-size: 0.9em; }
+.contents { margin: 0 0 1rem; }
+.contents h2 { font-size: 1.25rem; border-top: 0; margin: 0 0 0.25rem; padding-top: 0; }
+.contents-list { list-style: none; padding: 0; margin: 0.25rem 0 0; max-width: 46rem; }
+.contents-list li { display: grid; grid-template-columns: 6.5rem 1fr; gap: 0.75rem; padding: 0.2rem 0;
+  align-items: baseline; }
+.contents-list li.sub { grid-template-columns: 6.5rem 1fr; padding-left: 1.5rem; }
+.contents-list .num { color: var(--ink-2); font-size: 0.85rem; text-align: left; }
+.official-list { font-family: var(--serif); font-size: 1.05rem; }
+details.official-summary { margin: 0.5rem 0 1rem; }
+details.official-summary > summary { font-weight: 700; color: var(--accent); }
+.in-short { margin-top: 1.25rem !important; }
 .in-short { font-family: var(--serif); font-size: 1.15rem; line-height: 1.5; max-width: 66ch;
   margin: 0 0 1.5rem; }
 cite.act-name { font-style: italic; }

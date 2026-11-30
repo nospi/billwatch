@@ -56,6 +56,17 @@ CREATE TABLE IF NOT EXISTS chunks (
 );
 CREATE INDEX IF NOT EXISTS chunks_version ON chunks(version_id, ord);
 
+-- Chapter, Part and Schedule headings of a bill version (the bill's own table of contents).
+CREATE TABLE IF NOT EXISTS headings (
+    version_id  INTEGER NOT NULL REFERENCES versions(id),
+    ord         INTEGER NOT NULL,
+    kind        TEXT NOT NULL,      -- "Chapter", "Part" or "Schedule"
+    num         TEXT NOT NULL,
+    title       TEXT NOT NULL,
+    generic     INTEGER NOT NULL    -- 1 for titles like "Preliminary" or "Amendments"
+);
+CREATE INDEX IF NOT EXISTS headings_version ON headings(version_id, ord);
+
 -- Committee inquiries (from the APH Current Inquiries page).
 CREATE TABLE IF NOT EXISTS inquiries (
     key         TEXT PRIMARY KEY,
@@ -141,6 +152,25 @@ class Store:
                 ],
             )
         return vid
+
+    def replace_headings(self, version_id: int, rows: list[dict]) -> None:
+        with self.db:
+            self.db.execute("DELETE FROM headings WHERE version_id = ?", (version_id,))
+            self.db.executemany(
+                "INSERT INTO headings (version_id, ord, kind, num, title, generic)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                [
+                    (version_id, i, h["kind"], h["num"], h["title"], int(h["generic"]))
+                    for i, h in enumerate(rows)
+                ],
+            )
+
+    def headings(self, version_id: int) -> list[dict]:
+        rows = self.db.execute(
+            "SELECT kind, num, title, generic FROM headings WHERE version_id = ? ORDER BY ord",
+            (version_id,),
+        )
+        return [dict(r) for r in rows]
 
     def replace_chunks(self, version_id: int, chunks: list[dict]) -> None:
         """Rebuild the chunks of a version (they come from the document, so this is safe)."""

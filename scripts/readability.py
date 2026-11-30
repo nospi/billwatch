@@ -48,6 +48,7 @@ NOT_OURS = [
     ".term",
     ".clause",
     "cite",
+    ".official-list",
 ]
 
 PAGES = [

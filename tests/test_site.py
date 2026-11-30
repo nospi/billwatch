@@ -123,7 +123,15 @@ def test_site_escapes_and_attributes(tmp_path, monkeypatch):
     evil = (out / "bills" / "r2" / "index.html").read_text()
     assert "<script>alert" not in evil and "&lt;script&gt;" in evil
     assert "<img src=x" not in evil and "&lt;img" in evil
-    assert "<script" not in (out / "bills" / "index.html").read_text()
+    # Only our own script files; no inline script anywhere (the CSP forbids it too).
+    import re
+
+    for page in out.rglob("*.html"):
+        tags = re.findall(r"<script[^>]*>", page.read_text())
+        assert all(
+            re.fullmatch(r'<script src="[./]*(assets|pagefind)/[\w.-]+\.js"( defer)?>', t)
+            for t in tags
+        ), (page, tags)
 
     for page in ("index.html", "bills/r1/index.html", "deadlines/index.html", "about/index.html"):
         text = (out / page).read_text()

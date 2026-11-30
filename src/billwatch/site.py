@@ -62,6 +62,7 @@ def build(store, rules, out: Path, base_url: str = DEFAULT_BASE_URL, search: boo
     (out / "assets" / "fonts").mkdir(parents=True)
     (out / "assets" / "style.css").write_text(_CSS)
     (out / "assets" / "search.js").write_text(_SEARCH_JS)
+    (out / "assets" / "site.js").write_text(_SITE_JS)
     fonts = resources.files("billwatch").joinpath("static", "fonts")
     for f in fonts.iterdir():
         (out / "assets" / "fonts" / f.name).write_bytes(f.read_bytes())
@@ -205,53 +206,37 @@ def _index(ctx, bills, facts, deadlines, amended):
     examples = " ".join(f'<a href="{{root}}search/?q={e(q)}">{e(q)}</a>' for q in EXAMPLE_SEARCHES)
     body = f"""
 <section class="hero">
-  <h1>Read what new laws do, and when you can have your say.</h1>
-  <p class="lede">billwatch reads every bill in the Parliament of Australia. It points to the
-  clauses that give new powers, shows how far each bill has gone, and tells you when a
-  committee accepts submissions.</p>
+  <h1>What is Parliament changing?</h1>
+  <p class="lede">Find a bill. See the powers it gives, how far it has gone, and when you can have your say.</p>
   {_search_form("hero")}
   <p class="examples">Try: {examples}</p>
+  <p class="newhere">New here? <a href="{{root}}guide/">How to read billwatch</a></p>
 </section>
 
 <section aria-labelledby="h-deadlines">
   <h2 id="h-deadlines">Have your say before these dates</h2>
-  <p class="section-note">A parliamentary committee is asking the public for written views
-  (<a href="{{root}}guide/#submission">submissions</a>) on these bills.</p>
-  {_deadline_list(deadlines, facts) if deadlines else _empty("No committee is asking for submissions on a bill now. New inquiries usually open when Parliament sits.")}
+  {_deadline_list(deadlines[:5], facts, compact=True) if deadlines else _empty("No committee is asking for views on a bill right now.")}
   <p class="more"><a href="{{root}}deadlines/">All open inquiries</a></p>
 </section>
 
 <section aria-labelledby="h-watch">
-  <h2 id="h-watch">Bills before Parliament with flagged powers</h2>
-  <p class="section-note">Bills that are not law yet, with the most types of power flagged first.</p>
-  {_bill_rows(watch[:12], facts, ctx.labels) if watch else _empty("No bill before Parliament has a flagged power.")}
+  <h2 id="h-watch">Before Parliament, with flagged powers</h2>
+  {_bill_rows(watch[:8], facts, ctx.labels) if watch else _empty("No bill before Parliament has a flagged power.")}
   <p class="more"><a href="{{root}}bills/">All {len(bills)} bills</a></p>
 </section>
 
 <section aria-labelledby="h-late">
-  <h2 id="h-late">Changed late</h2>
-  <p class="section-note">Bills that gained flagged powers through changes made in Parliament,
-  after they were introduced.</p>
-  {_late_list(late[:5], by_id, facts, ctx.labels) if late else _empty("No bill gained a flagged power after it was introduced.")}
+  <h2 id="h-late">Powers added late</h2>
+  {_late_list(late[:4], by_id, facts, ctx.labels) if late else _empty("No bill gained a flagged power after it was introduced.")}
   <p class="more"><a href="{{root}}amended/">All bills changed late</a></p>
-</section>
-
-<section class="howto" aria-labelledby="h-how">
-  <h2 id="h-how">How to read billwatch</h2>
-  <ol>
-    <li><strong>A flag points to a clause.</strong> billwatch checks each clause for words linked
-    to a power, for example warrants issued by a minister. A flag means “read this clause”. It
-    is not a legal finding.</li>
-    <li><strong>The government's own words.</strong> Each government bill comes with a Statement
-    of Compatibility. billwatch counts the human rights that it says the bill limits.</li>
-    <li><strong>Always check the source.</strong> Every flag quotes the clause and links to the
-    bill on the Parliament website.</li>
-  </ol>
-  <p class="more"><a href="{{root}}guide/">How to read a bill page</a></p>
 </section>
 """
     ctx.write(
-        "", "billwatch", body, "Read what new laws do, and when you can have your say.", "home"
+        "",
+        "billwatch",
+        body,
+        "See what bills in Parliament do, and when you can have your say.",
+        "home",
     )
 
 
@@ -267,41 +252,31 @@ narrow the list by status, power or bill type, <a href="{{root}}search/">use sea
 
 def _bill_page(ctx, b, j, f, amended, labels):
     bid = b["id"]
-    flags = _pagefind_filters(b, f, labels)
+    filters = _pagefind_filters(b, f, labels)
+    sub = " · ".join(x for x in (e(f["kind"]), e(j["sponsor_or_portfolio"])) if x)
     parts = [
-        f'<p class="kicker">{e(f["kind"])}{" · " + e(j["sponsor_or_portfolio"]) if j["sponsor_or_portfolio"] else ""}</p>',
+        f"<p class='kicker'>{sub}</p>",
         f'<h1 data-pagefind-meta="title">{e(j["title"])}</h1>',
-        (
-            f'<p class="status-line"><strong>{e(f["status"])}</strong>'
-            f"{' · last activity ' + e(_human(b['activity'])) if b['activity'] else ''}</p>"
-        ),
+        f"<p class='status-line'><strong>{e(f['status'])}</strong>"
+        + (f" · {e(_human(b['activity']))}" if b["activity"] else "")
+        + f" · <a href='{e(j['url'])}' data-pagefind-ignore>Official bill page</a></p>",
         _track(f),
-        '<div class="glance">',
+        "<div class='glance'>",
         _found_block(f, labels, bid),
         _action_block(f, j),
         "</div>",
+        (
+            "<h2 id='clauses'>The flagged clauses</h2>" + _flag_groups(j["flags"], labels)
+            if j["flags"]
+            else ""
+        ),
+        _rights_block(f),
     ]
     if j["summary"]:
         parts.append(
-            f"<h2 id='summary'>Official summary</h2><p class='official'>{e(j['summary'])}</p>"
+            "<details class='section' id='summary'><summary><h2>Official summary</h2></summary>"
+            f"<p class='official'>{e(j['summary'])}</p></details>"
         )
-
-    parts.append(
-        '<h2 id="clauses">The flagged clauses</h2>'
-        "<p class='section-note' data-pagefind-ignore>Each quote is the bill's own text. Read the full clause in the bill "
-        "before you rely on it. <a href='{root}guide/#flag'>What a flag means</a>.</p>"
-    )
-    parts.append(
-        _flag_groups(j["flags"], labels)
-        if j["flags"]
-        else _empty(
-            "None of billwatch's checks matched this bill. That does not mean the bill gives no "
-            "powers: the checks look for certain words only."
-        )
-    )
-
-    parts.append(_rights_block(f))
-
     if j["progress"]:
         rows = "".join(
             f"<tr><td class='nowrap'>{e(s['date'])}</td><td>{e(_event(s['event']))}</td>"
@@ -309,45 +284,38 @@ def _bill_page(ctx, b, j, f, amended, labels):
             for s in j["progress"]
         )
         parts.append(
-            "<h2 id='progress'>Progress in Parliament</h2>"
-            f"<p class='section-note' data-pagefind-ignore><a href='{{root}}guide/#stages'>What the stages mean</a></p>"
-            f"<table><thead><tr><th scope='col'>Date</th><th scope='col'>Stage</th>"
+            "<details class='section' id='progress'>"
+            f"<summary><h2>Progress in Parliament</h2> <span class='count'>{_plural(len(j['progress']), 'stage')}</span></summary>"
+            "<table><thead><tr><th scope='col'>Date</th><th scope='col'>Stage</th>"
             f"<th scope='col'>Chamber</th></tr></thead><tbody>{rows}</tbody></table>"
+            "<p class='meta'><a href='{root}guide/#stages'>What the stages mean</a></p></details>"
         )
-
-    texts = [v for v in j["versions"] if v["kind"] == "bill"]
-    ems = [v for v in j["versions"] if v["kind"] == "em"]
-    if texts or ems:
-        items = "".join(
-            f"<li><a href='{e(v['url'])}'>Bill text: {e(_version_label(v['label']))}</a></li>"
-            for v in texts
+    links = [
+        f"<a href='{e(v['url'])}'>Bill text ({e(_version_label(v['label']))})</a>"
+        for v in j["versions"]
+        if v["kind"] == "bill"
+    ]
+    links += [
+        f"<a href='{e(v['url'])}'>Explanatory memorandum</a>"
+        for v in j["versions"]
+        if v["kind"] == "em"
+    ][:1]
+    if (
+        amended
+        and amended[2].counts()["changed"]
+        + amended[2].counts()["added"]
+        + amended[2].counts()["removed"]
+    ):
+        links.insert(
+            0,
+            f"<a href='{{root}}bills/{e(bid)}/changes/'><strong>What changed since it was introduced</strong></a>",
         )
-        items += "".join(
-            f"<li><a href='{e(v['url'])}'>Explanatory memorandum ({e(v['label'])})</a></li>"
-            for v in ems
-        )
-        changes = ""
-        if amended:
-            _first, _last, cmp = amended
-            n = cmp.counts()
-            gained = (
-                f" It gained {_plural(len(cmp.gained), 'flagged clause')}." if cmp.gained else ""
-            )
-            changes = (
-                f"<p>This bill changed after it was introduced: {_plural(n['changed'], 'clause')} "
-                f"changed, {n['added']} added, {n['removed']} removed.{gained} "
-                f"<a href='{{root}}bills/{e(bid)}/changes/'>See what changed</a>.</p>"
-            )
-        parts.append(f"<h2 id='versions'>Versions</h2>{changes}<ul class='plain'>{items}</ul>")
-
+    links.append(f"<a href='{{root}}api/bills/{e(bid)}.json'>Data (JSON)</a>")
     parts.append(
-        "<h2 id='cite' data-pagefind-ignore>Cite this bill</h2>"
-        f"<p class='cite' data-pagefind-ignore>{e(j['title'])}. Bill ID {e(bid)}. "
-        f"<a href='{e(j['url'])}'>Bill page on the Parliament website</a> · "
-        f"<a href='{{root}}api/bills/{e(bid)}.json'>Data (JSON)</a></p>"
+        "<section class='sources' data-pagefind-ignore><h2 id='sources'>Sources</h2>"
+        f"<p>{' · '.join(links)}</p><p class='meta'>Cite as: {e(j['title'])} (bill ID {e(bid)}).</p></section>"
     )
-
-    body = f"<article data-pagefind-body>{flags}{''.join(parts)}</article>"
+    body = f"<article data-pagefind-body>{filters}{''.join(parts)}</article>"
     ctx.write(f"bills/{bid}/", j["title"], body, (j["summary"] or j["title"])[:200], "bills")
 
 
@@ -816,17 +784,21 @@ def _bill_rows(bills, facts, labels) -> str:
     rows = []
     for b in bills:
         f = facts[b["id"]]
-        when = f" · last activity {e(_human(b['activity']))}" if b["activity"] else ""
-        rights = _rights_phrase(f)
+        bits = [e(f["status"])]
+        if f["powers"]:
+            bits.append(_plural(len(f["powers"]), "power") + " flagged")
+        if f["limited"]:
+            bits.append(_plural(len(f["limited"]), "right") + " limited")
+        if f["inquiry"]:
+            bits.append("<span class='tag urgent'>Open for submissions</span>")
         rows.append(
             f"<li><a class='title' href='{{root}}bills/{e(b['id'])}/'>{e(b['title'])}</a>"
-            f"<p class='meta'>{e(f['status'])} · {e(f['kind'])}{when}</p>"
-            f"<p class='found'>{e(_powers_phrase(f, labels))}{' ' + e(rights) if rights else ''}</p></li>"
+            f"<p class='meta'>{' · '.join(bits)}</p></li>"
         )
     return f"<ul class='bills'>{''.join(rows)}</ul>"
 
 
-def _deadline_list(deadlines, facts) -> str:
+def _deadline_list(deadlines, facts, compact: bool = False) -> str:
     rows = []
     for d in deadlines:
         left = d["days_left"]
@@ -845,10 +817,11 @@ def _deadline_list(deadlines, facts) -> str:
             f"<a class='title' href='{{root}}bills/{e(x['id'])}/'>{e(x['title'] or x['id'])}</a>"
             for x in d["bills"]
         )
+        committee = "" if compact else f" · {e(d['committee'])}"
         rows.append(
             f"<li><p class='date'>{date}</p><div>{bills}"
-            f"<p class='meta'>{soon}{left_text} · {e(d['committee'])}</p>"
-            f"<p><a href='{e(d['url'])}'>Committee page: how to make a submission</a></p></div></li>"
+            f"<p class='meta'>{soon}{left_text}{committee} · "
+            f"<a href='{e(d['url'])}'>Make a submission</a></p></div></li>"
         )
     return f"<ul class='deadlines'>{''.join(rows)}</ul>"
 
@@ -860,12 +833,11 @@ def _late_list(late, by_id, facts, labels) -> str:
         if not b:
             continue
         rules = list(dict.fromkeys(h.rule for h in cmp.gained))
-        names = "; ".join(labels[r].plain or labels[r].label for r in rules[:3] if r in labels)
-        more = f"; and {len(rules) - 3} more" if len(rules) > 3 else ""
+        names = ", ".join(labels[r].label for r in rules[:2] if r in labels)
+        more = f" +{len(rules) - 2}" if len(rules) > 2 else ""
         rows.append(
             f"<li><a class='title' href='{{root}}bills/{e(bid)}/changes/'>{e(b['title'])}</a>"
-            f"<p class='meta'>{e(facts[bid]['status'])}</p>"
-            f"<p class='found'>Added after introduction: clauses about {e(names)}{more}.</p></li>"
+            f"<p class='meta'>{e(facts[bid]['status'])} · added: {e(names)}{more}</p></li>"
         )
     return f"<ul class='bills'>{''.join(rows)}</ul>"
 
@@ -887,64 +859,75 @@ def _track(f: dict) -> str:
     )
 
 
+def _committee(name: str | None) -> str:
+    """APH sometimes gives a committee name without the word "Committee"."""
+    name = (name or "").strip() or "committee"
+    return name if name.lower().endswith("committee") else f"{name} committee"
+
+
 def _found_block(f: dict, labels: dict, bid: str) -> str:
     powers = f["powers"]
-    rights = _rights_phrase(f)
+    facts = []
     if powers:
-        lead = f"{_plural(len(powers), 'type of power', 'types of power')} flagged."
-        items = "".join(
-            f"<li><a href='#flag-{e(r)}'>{_plural(n, 'clause')}</a> about "
-            f"{e(labels[r].plain or labels[r].label.lower()) if r in labels else e(r)}</li>"
-            for r, n in powers
+        facts.append(
+            f"<strong>{_plural(len(powers), 'type of power', 'types of power')}</strong> flagged"
         )
-        listing = f"<ul class='found-list'>{items}</ul>"
-    else:
-        lead = "None of billwatch's checks matched this bill."
-        listing = ""
+    if f["limited"]:
+        who = "the government says" if f["kind"].startswith("Government") else "its statement says"
+        facts.append(f"<strong>{_plural(len(f['limited']), 'human right')}</strong> limited, {who}")
+    lead = "; ".join(facts) + "." if facts else "None of billwatch's checks matched this bill."
+
+    def item(r, n):
+        plain = labels[r].plain or labels[r].label.lower() if r in labels else r
+        return f"<li><a href='#flag-{e(r)}'><span class='n'>{n}</span> {e(plain)}</a></li>"
+
+    top, rest = powers[:4], powers[4:]
+    listing = ""
+    if top:
+        listing = f"<ul class='found-list'>{''.join(item(r, n) for r, n in top)}</ul>"
+    if rest:
+        listing += (
+            f"<details class='more-powers'><summary>Show {len(rest)} more</summary>"
+            f"<ul class='found-list'>{''.join(item(r, n) for r, n in rest)}</ul></details>"
+        )
     return (
-        "<section class='found-block' aria-labelledby='h-found'><h2 id='h-found'>What billwatch found</h2>"
-        f"<p class='lede'>{e(lead)}{' ' + e(rights) if rights else ''}</p>{listing}"
-        "<p class='section-note' data-pagefind-ignore>These are clauses to read, not legal findings. "
-        "<a href='{root}guide/#flag'>What a flag means</a></p></section>"
+        "<section class='found-block' aria-labelledby='h-found'>"
+        "<h2 id='h-found'>What billwatch found <a class='help' href='{root}guide/#flag' "
+        "aria-label='What a flag means'>?</a></h2>"
+        f"<p class='facts'>{lead}</p>"
+        + (
+            f"<p class='meta' data-pagefind-ignore>Number of clauses, by type of power:</p>{listing}"
+            if listing
+            else ""
+        )
+        + "</section>"
     )
 
 
 def _action_block(f: dict, j: dict) -> str:
-    items = []
     inq = f["inquiry"]
     if inq:
+        when = f"by {e(_human(inq['submissions_close']))}" if inq["submissions_close"] else "now"
         left = inq["days_left"]
-        when = (
-            f"by <strong>{e(_human(inq['submissions_close']))}</strong> ({_plural(left, 'day')} left)"
-            if inq["submissions_close"] and left is not None
-            else "now"
+        main = (
+            f"<a class='button' href='{e(inq['url'])}'>Have your say {when}</a>"
+            f"<p class='meta'>{_plural(left, 'day') + ' left. ' if left is not None else ''}"
+            f"The {e(_committee(inq['committee']))} is asking for public views. "
+            "<a href='{root}guide/#submission'>What is a submission?</a></p>"
         )
-        items.append(
-            f"<li><p><strong>Make a submission</strong> {when}. The {e(inq['committee'])} is asking "
-            "the public for written views on this bill.</p>"
-            f"<p><a class='button' href='{e(inq['url'])}'>Go to the committee page</a> "
-            "<a href='{root}guide/#submission'>What is a submission?</a></p></li>"
-        )
-    if f["active"]:
-        items.append(
-            "<li><p><strong>Tell your MP and senators what you think.</strong> Find them by postcode "
-            f"on the <a href='{FIND_MEMBER_URL}'>Parliament website</a>.</p></li>"
-        )
+        second = f"<p>Or <a href='{FIND_MEMBER_URL}'>contact your MP and senators</a>.</p>"
+    elif f["active"]:
+        main = f"<a class='button' href='{FIND_MEMBER_URL}'>Contact your MP and senators</a>"
+        second = "<p class='meta'>Find them by postcode on the Parliament website. No committee is asking for views on this bill now.</p>"
     elif f["law"]:
-        items.append(
-            "<li><p><strong>This bill is now law.</strong> You can still write to your MP and "
-            f"senators about it. <a href='{FIND_MEMBER_URL}'>Find them by postcode</a>.</p></li>"
-        )
-    elif f["stopped"]:
-        items.append(
-            "<li><p><strong>This bill is not going ahead.</strong> billwatch keeps it as a record.</p></li>"
-        )
-    items.append(
-        f"<li><p><strong>Read the bill.</strong> <a href='{e(j['url'])}'>Bill page on the Parliament website</a>.</p></li>"
-    )
+        main = "<p><strong>This bill is now law.</strong></p>"
+        second = f"<p class='meta'>You can still <a href='{FIND_MEMBER_URL}'>write to your MP and senators</a> about it.</p>"
+    else:
+        main = "<p><strong>This bill is not going ahead.</strong></p>"
+        second = "<p class='meta'>billwatch keeps it as a record.</p>"
     return (
-        "<aside class='act' aria-labelledby='h-act' data-pagefind-ignore><h2 id='h-act'>What you can do</h2>"
-        f"<ul>{''.join(items)}</ul></aside>"
+        "<aside class='act' aria-labelledby='h-act' data-pagefind-ignore>"
+        f"<h2 id='h-act'>What you can do</h2>{main}{second}</aside>"
     )
 
 
@@ -958,8 +941,8 @@ def _rights_block(f: dict) -> str:
     limited = f["limited"]
     who = "The government's" if f["kind"].startswith("Government") else "The bill's"
     lead = (
-        f"{who} Statement of Compatibility names {_plural(len(f['rights']), 'human right')}. "
-        f"It says the bill limits {len(limited)}" + (f": {', '.join(limited)}." if limited else ".")
+        f"{who} Statement of Compatibility says the bill limits {len(limited)} of the "
+        f"{_plural(len(f['rights']), 'human right')} it names."
     )
     items = "".join(
         f"<li>{e(r['name'])}: {'limits' if r['limited'] else 'affects'} "
@@ -968,7 +951,7 @@ def _rights_block(f: dict) -> str:
     )
     return (
         f"{head}<p>{e(lead)} {link}</p>"
-        f"<details><summary>Show every right it names</summary><ul class='plain'>{items}</ul></details>"
+        f"<details><summary>Show the rights</summary><ul class='plain'>{items}</ul></details>"
     )
 
 
@@ -981,8 +964,7 @@ def _flag_groups(flags, labels) -> str:
         rule = labels.get(rid)
         plain = rule.plain if rule and rule.plain else fs[0]["label"].lower()
         quotes = "".join(
-            f"<li><p class='flag-ref'><strong>{e(fl['ref'])}</strong> {e(re.sub(r'\s*\(new s [^)]*\)', '', fl['heading']))}"
-            f"{' <span class=meta>· ' + e(fl['location']) + '</span>' if fl['location'] else ''}</p>"
+            f"<li><p class='flag-ref'><strong>{e(fl['ref'])}</strong> {e(re.sub(r'\s*\(new s [^)]*\)', '', fl['heading']))}</p>"
             f"<blockquote>{e(fl['quote'])}</blockquote></li>"
             for fl in fs[:QUOTES_PER_RULE]
         )
@@ -990,13 +972,13 @@ def _flag_groups(flags, labels) -> str:
         if len(fs) > QUOTES_PER_RULE:
             also = f"<p class='meta'>Also: {e(', '.join(fl['ref'] for fl in fs[QUOTES_PER_RULE:]))}</p>"
         out.append(
-            f"<section class='flag' id='flag-{e(rid)}'><h3>{e(fs[0]['label'])} "
-            f"<span class='meta'>({_plural(len(fs), 'clause')})</span></h3>"
-            f"<p class='why'>Clauses about {e(plain)}. {e(fs[0]['why'])} "
-            f"<a href='{{root}}flags/{e(rid)}/'>Other bills with this flag</a></p>"
-            f"<ul class='quotes'>{quotes}</ul>{also}</section>"
+            f"<details class='flag' id='flag-{e(rid)}'><summary><span class='flag-name'>{e(fs[0]['label'])}</span> "
+            f"<span class='count'>{_plural(len(fs), 'clause')}</span></summary>"
+            f"<p class='why'>Clauses about {e(plain)}. "
+            f"<a href='{{root}}flags/{e(rid)}/' data-pagefind-ignore>Other bills</a></p>"
+            f"<ul class='quotes'>{quotes}</ul>{also}</details>"
         )
-    return "".join(out)
+    return "<div class='flags'>" + "".join(out) + "</div>"
 
 
 def _pagefind_filters(b: dict, f: dict, labels: dict) -> str:
@@ -1059,6 +1041,7 @@ def _layout(root, title, body, description, ctx, section) -> str:
 <link rel="preload" href="{{root}}assets/fonts/newsreader.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="{{root}}assets/fonts/atkinson.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{{root}}assets/style.css">
+<script src="{{root}}assets/site.js" defer></script>
 <link rel="alternate" type="application/atom+xml" title="Bill activity" href="{{root}}feeds/bills.xml">
 <link rel="alternate" type="application/atom+xml" title="Submission deadlines" href="{{root}}feeds/deadlines.xml">
 </head>
@@ -1155,6 +1138,19 @@ _SEARCH_JS = """window.addEventListener("DOMContentLoaded", function () {
   var q = new URLSearchParams(window.location.search).get("q");
   if (q) ui.triggerSearch(q);
 });
+"""
+
+# Open a folded section when a link or the address points to it (e.g. #flag-immunity).
+_SITE_JS = """(function () {
+  function openTarget() {
+    var id = decodeURIComponent(window.location.hash.slice(1));
+    if (!id) return;
+    var el = document.getElementById(id);
+    if (el && el.tagName === "DETAILS") { el.open = true; el.scrollIntoView(); }
+  }
+  window.addEventListener("hashchange", openTarget);
+  document.addEventListener("DOMContentLoaded", openTarget);
+})();
 """
 
 _CSS = """
@@ -1382,6 +1378,38 @@ ol.steps li { margin-bottom: 0.6rem; }
   --pagefind-ui-tag: var(--paper-2); --pagefind-ui-border-width: 2px; --pagefind-ui-border-radius: 4px;
   --pagefind-ui-font: var(--sans); --pagefind-ui-scale: 1; margin-top: 1rem; }
 .pagefind .pagefind-ui__result-link { font-family: var(--serif); }
+
+
+/* Distilled layout: folded sections and compact facts */
+.newhere { font-size: 0.95rem; margin-top: 0.25rem; }
+.facts { font-family: var(--serif); font-size: 1.3rem; line-height: 1.4; margin: 0 0 1rem; }
+.found-list .n { display: inline-block; min-width: 2.2ch; font-weight: 700; font-variant-numeric: tabular-nums;
+  color: var(--ink); }
+.found-list a { font-weight: 400; text-decoration: none; color: var(--ink); }
+.found-list a:hover { color: var(--accent); text-decoration: underline; }
+.more-powers { margin: 0.25rem 0 0; }
+.help { display: inline-grid; place-items: center; width: 1.3rem; height: 1.3rem; border-radius: 50%;
+  border: 1px solid var(--rule-strong); font: 700 0.8rem/1 var(--sans); text-decoration: none;
+  color: var(--ink-2); vertical-align: 0.3em; margin-left: 0.25rem; }
+.act .button { display: block; text-align: center; margin: 0.75rem 0 0.5rem; }
+.count { color: var(--ink-2); font: 400 0.95rem var(--sans); }
+details.section { border-top: 1px solid var(--rule); margin-top: 2rem; }
+details.section > summary { list-style: none; display: flex; align-items: baseline; gap: 0.75rem;
+  padding-top: 0.9rem; color: var(--ink); }
+details.section > summary::-webkit-details-marker { display: none; }
+details.section > summary h2 { display: inline; border: 0; margin: 0; padding: 0; }
+details.section > summary::before, details.flag > summary::before { content: "+"; display: inline-block;
+  width: 1ch; font: 700 1.2rem/1 var(--sans); color: var(--accent); }
+details.section[open] > summary::before, details.flag[open] > summary::before { content: "–"; }
+.flags { border-top: 1px solid var(--rule); }
+details.flag { border-bottom: 1px solid var(--rule); }
+details.flag > summary { list-style: none; display: flex; align-items: baseline; gap: 0.6rem;
+  padding: 0.7rem 0; cursor: pointer; color: var(--ink); }
+details.flag > summary::-webkit-details-marker { display: none; }
+.flag-name { font-weight: 700; }
+details.flag[open] { padding-bottom: 0.75rem; }
+.sources { margin-top: 2.5rem; }
+.sources p { line-height: 1.9; }
 
 /* Small screens */
 @media (max-width: 40rem) {

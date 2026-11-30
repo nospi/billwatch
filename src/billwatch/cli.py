@@ -1084,3 +1084,33 @@ def seed(
         f"Installed a snapshot with {n[0]} bills (latest activity {n[1]}). "
         "Run [bold]billwatch fetch[/] to get what changed since."
     )
+
+
+@app.command("site")
+def site_(
+    out: Annotated[Path, typer.Option(help="Folder to write the site to (it is replaced).")] = Path(
+        "site"
+    ),
+    base_url: Annotated[
+        str, typer.Option(help="Public address of the site, for feeds and the sitemap.")
+    ] = "https://billwatch-au.pages.dev",
+    search: Annotated[
+        bool, typer.Option(help="Build the search index (needs the 'site' extra: pagefind).")
+    ] = True,
+):
+    """Build a static website from the database: bill reports, deadlines, feeds and JSON.
+
+    Deploy the folder to any static host, e.g. `npx wrangler pages deploy site`.
+    """
+    from . import site as site_mod
+
+    with console.status("Building the site…"):
+        result = site_mod.build(_store(), analyse.load_rules(home()), out, base_url, search)
+    console.print(
+        f"Wrote {result['pages']} pages for {result['bills']} bills to {out}/. "
+        + (
+            "Search index built."
+            if result["search"]
+            else "[yellow]No search index[/] (install the 'site' extra: pagefind)."
+        )
+    )

@@ -175,6 +175,7 @@ billwatch sends no data about you anywhere. It only downloads public pages and d
 | `billwatch read <id>` | Marks a bill as read. Add `--unread` to mark it as unread, or `--all` for every bill. |
 | `billwatch rules` | Lists the rules and their weights. |
 | `billwatch analyse --all` | Checks all stored bills again, for example after you change the rules. Works offline. |
+| `billwatch site` | Builds the static website from the database (maintainers; see `docs/publishing.md`). |
 | `billwatch reindex` | Divides all stored documents into clauses again, after a program update. |
 
 Add `--help` to any command to see all its options.

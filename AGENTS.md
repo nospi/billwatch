@@ -23,6 +23,10 @@ With Docker, put `docker compose run --rm` before each `billwatch` command in th
 7. **Do not change the data.** Do not edit `billwatch.db`, the cache or the rules file unless the person asks you to change the rules.
 8. **Submissions are the person's words.** If the person asks for help with a committee submission, you can make a draft outline from the cited clauses and the inquiry details. Mark it clearly as a draft. Tell the person to read the clauses in the bill before they send anything.
 
+## Without installing anything
+
+The public website (when it is live) publishes the same JSON: `/api/bills.json`, `/api/deadlines.json`, `/api/amended.json` and `/api/bills/<id>.json`. The fields are the same as below. Use these if you cannot run billwatch. The same rules apply.
+
 ## Check the setup
 
 ```bash

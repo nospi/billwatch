@@ -1,0 +1,154 @@
+import hashlib
+import json
+import xml.etree.ElementTree as ET
+
+from billwatch import analyse, diff, site
+from billwatch.store import Store
+
+EVIL = 'Evil <script>alert("x")</script> Bill 2026'
+
+
+def _chunk(ref, heading, text):
+    return {
+        "ref": ref,
+        "heading": heading,
+        "location": "Part 1",
+        "text": text,
+        "sha256": hashlib.sha256(f"{heading}\n{text}".encode()).hexdigest(),
+    }
+
+
+def _store(tmp_path, monkeypatch):
+    monkeypatch.setenv("BILLWATCH_HOME", str(tmp_path / "home"))
+    store = Store(tmp_path / "home" / "billwatch.db")
+    for bid, title in (("r1", "Example Bill 2026"), ("r2", EVIL)):
+        store.upsert(
+            {
+                "id": bid,
+                "title": title,
+                "type": "Government",
+                "who": "Home Affairs",
+                "house": "House of Representatives",
+                "status": "Before Reps",
+                "summary": "A summary.",
+                "url": f"https://www.aph.gov.au/x?bId={bid}",
+                "updated": "2026-11-01T00:00:00+00:00",
+                "first_seen": "2026-11-01T00:00:00+00:00",
+                "activity": "2099-01-01",
+                "progress": [
+                    {
+                        "chamber": "House of Representatives",
+                        "event": "Introduced",
+                        "date": "01 Nov 2026",
+                    }
+                ],
+                "bill_doc": f"https://p/{bid}/first.docx",
+                "em_doc": None,
+                "seen": 0,
+            }
+        )
+    first = [_chunk("cl 1", "Warrants", "A judge may issue a warrant.")]
+    last = [_chunk("cl 1", "Warrants", "The Attorney-General may issue a warrant.")]
+    for ord_, (label, chunks) in enumerate((("first-reps", first), ("aspassed", last))):
+        store.add_version(
+            {
+                "bill_id": "r1",
+                "kind": "bill",
+                "label": label,
+                "ord": ord_,
+                "url": f"https://p/r1/{label}.docx",
+                "sha256": "x",
+                "fetched": "2026-11-01",
+            },
+            chunks,
+        )
+    store.add_version(
+        {
+            "bill_id": "r2",
+            "kind": "bill",
+            "label": "first-reps",
+            "ord": 0,
+            "url": "https://p/r2/first.docx",
+            "sha256": "y",
+            "fetched": "2026-11-01",
+        },
+        [
+            _chunk(
+                "cl 9",
+                '<img src=x onerror="alert(1)">',
+                "Not subject to civil or criminal liability.",
+            )
+        ],
+    )
+    rules = analyse.load_rules()
+    for bid in ("r1", "r2"):
+        vs = store.versions(bid, "bill")
+        hits = analyse.flag(diff._clauses(store.chunks(vs[-1]["id"])), rules)
+        store.upsert(
+            {
+                "id": bid,
+                "title": store.get(bid)["title"],
+                "first_seen": "x",
+                "hits": analyse.as_dicts(hits),
+                "score": analyse.score(hits, rules, None),
+                "analysed": "2026-11-01",
+            }
+        )
+    store.upsert_inquiry(
+        {
+            "key": "k1",
+            "title": "Example Bill 2026",
+            "url": "https://www.aph.gov.au/inq",
+            "committee": "Legal Committee",
+            "chamber": "Senate",
+            "referred": "2026-11-01",
+            "closes": "2099-01-01",
+            "reports": "2099-02-01",
+            "status": "Accepting Submissions",
+            "bills": ["r1"],
+            "current": 1,
+            "first_seen": "x",
+            "checked": "2026-11-01T00:00:00+00:00",
+        }
+    )
+    return store, rules
+
+
+def test_site_escapes_and_attributes(tmp_path, monkeypatch):
+    store, rules = _store(tmp_path, monkeypatch)
+    out = tmp_path / "site"
+    result = site.build(store, rules, out, "https://example.test", search=False)
+    assert result["bills"] == 2
+
+    evil = (out / "bills" / "r2" / "index.html").read_text()
+    assert "<script>alert" not in evil and "&lt;script&gt;" in evil
+    assert "<img src=x" not in evil and "&lt;img" in evil
+    assert "<script" not in (out / "bills" / "index.html").read_text()
+
+    for page in ("index.html", "bills/r1/index.html", "deadlines/index.html", "about/index.html"):
+        text = (out / page).read_text()
+        assert "CC BY-NC-ND 4.0" in text and site.DISCLAIMER in text
+
+
+def test_site_pages_feeds_and_api(tmp_path, monkeypatch):
+    store, rules = _store(tmp_path, monkeypatch)
+    out = tmp_path / "site"
+    site.build(store, rules, out, "https://example.test", search=False)
+
+    # Amended bill: a changes page with the flag gained.
+    changes = (out / "bills" / "r1" / "changes" / "index.html").read_text()
+    assert "Flags gained" in changes and "<ins>" in changes
+    # Deadline shows on the home page and deadlines page.
+    assert "Legal Committee" in (out / "deadlines" / "index.html").read_text()
+    # Relative links from a nested page.
+    assert 'href="../../assets/style.css"' in (out / "bills" / "r1" / "index.html").read_text()
+
+    for feed in ("feeds/bills.xml", "feeds/deadlines.xml", "sitemap.xml"):
+        ET.parse(out / feed)  # well-formed XML
+    bills = json.loads((out / "api" / "bills.json").read_text())
+    assert bills["count"] == 2 and "attribution" in bills
+    one = json.loads((out / "api" / "bills" / "r1.json").read_text())
+    assert "unread" not in one and one["inquiries"][0]["committee"] == "Legal Committee"
+    amended = json.loads((out / "api" / "amended.json").read_text())
+    assert amended["bills"][0]["flags_gained"][0]["rule"] == "non-judicial-warrant"
+    assert (out / "_headers").read_text().count("Content-Security-Policy") == 1

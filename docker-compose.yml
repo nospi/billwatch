@@ -39,5 +39,31 @@ services:
     command: ["watch"]
     restart: unless-stopped
 
+  # --- Publishing the public website (maintainers only; see docs/publishing.md) ---
+
+  site:
+    <<: *billwatch
+    profiles: [publish]
+    command: ["site", "--out", "/site"]
+    volumes:
+      - billwatch-data:/data
+      - billwatch-site:/site
+
+  deploy:
+    profiles: [publish]
+    image: node:22-slim
+    working_dir: /tmp
+    volumes:
+      - billwatch-site:/site:ro
+    environment:
+      CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
+      CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
+      PAGES_PROJECT: ${PAGES_PROJECT:-billwatch-au}
+    command: ["sh", "-c", "npx --yes wrangler@4 pages deploy /site --project-name \"$$PAGES_PROJECT\" --branch main --commit-dirty=true"]
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
 volumes:
   billwatch-data:
+  billwatch-site:

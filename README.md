@@ -1,6 +1,6 @@
 # billwatch
 
-billwatch watches the bills in the Parliament of Australia for you. It tells you when a new bill gives the government new powers, when a bill changes, and when you can still make a submission to a committee. It runs on your own computer, and you start it when you want an update.
+billwatch watches the bills in the Parliament of Australia for you. **Read it online: <https://billwatch-au.pages.dev>** It tells you when a new bill gives the government new powers, when a bill changes, and when you can still make a submission to a committee. It runs on your own computer, and you start it when you want an update.
 
 ## Why it exists
 
@@ -24,7 +24,7 @@ The government publishes all of this information, but it does not give you a sim
 
 | You are | Use | What you need |
 |---|---|---|
-| Anyone who wants to read the reports | The public billwatch website | A web browser. **The website is planned and not live yet.** |
+| Anyone who wants to read the reports | The public website: **<https://billwatch-au.pages.dev>** | A web browser. Nothing to install. |
 | Technical, and you want your own copy | Docker on a separate computer or a cheap VPS | See "Install with Docker" below and `docs/self-hosting.md`. |
 | A developer working on billwatch | A direct install | See "Direct install" below. |
 
@@ -34,7 +34,7 @@ The government publishes all of this information, but it does not give you a sim
 
 Any program you run can read everything your user account can read. This includes billwatch, the software it depends on, and AI assistants that can run commands. billwatch is open source, connects only to aph.gov.au and github.com, and stores only public parliamentary data. That makes it low risk, but not zero risk.
 
-- If you only want to read the reports, use the public website (when it is available). You install nothing.
+- If you only want to read the reports, use the public website, <https://billwatch-au.pages.dev>. You install nothing.
 - If you want your own copy, run it on a cheap VPS or a separate computer that holds no sensitive work. The guide `docs/self-hosting.md` gives the steps.
 - If you use an AI assistant with billwatch, run the assistant on that same separate computer or VPS. Do not give an assistant shell access on a computer with client files.
 

@@ -1,6 +1,6 @@
 # Run billwatch safely on your own server
 
-This guide is for technical users who want their own copy of billwatch. If you only want to read the reports, use the public website when it is available (see the README). You do not need to install anything for that.
+This guide is for technical users who want their own copy of billwatch. If you only want to read the reports, use the public website, <https://billwatch-au.pages.dev>. You do not need to install anything for that.
 
 ## Rule 1: keep billwatch away from sensitive work
 

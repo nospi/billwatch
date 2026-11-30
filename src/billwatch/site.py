@@ -26,6 +26,8 @@ from pathlib import Path
 from xml.sax.saxutils import escape as xml_escape
 
 from . import diff as diff_mod
+from . import in_short
+from .in_short import person as _person
 
 DEFAULT_BASE_URL = "https://billwatch-au.pages.dev"
 SOURCE_URL = "https://github.com/nospi/billwatch"
@@ -92,15 +94,29 @@ def build(store, rules, out: Path, base_url: str = DEFAULT_BASE_URL, search: boo
 
     _index(ctx, bills, facts, deadlines, amended)
     _bills_list(ctx, bills, facts)
+    plain_names = {rid: _short_plain(r) for rid, r in labels.items()}
     for b in bills:
+        chunks = _bill_chunks(store, b)
+        a = amended.get(b["id"])
+        changed = a and sum(a[2].counts().values())
+        short = in_short.sentences(
+            b,
+            chunks,
+            facts[b["id"]]["status"],
+            facts[b["id"]]["powers"],
+            plain_names,
+            f"{{root}}bills/{b['id']}/changes/" if changed else None,
+        )
+        full[b["id"]]["in_short"] = html.unescape(re.sub(r"<[^>]+>", "", " ".join(short)))
         _bill_page(
             ctx,
             b,
             full[b["id"]],
             facts[b["id"]],
-            amended.get(b["id"]),
+            a,
             labels,
-            _clause_texts(store, b),
+            {c["ref"]: c["text"] for c in chunks},
+            short,
         )
         if b["id"] in amended:
             _changes_page(ctx, b, *amended[b["id"]], labels)
@@ -146,13 +162,13 @@ def _other_inquiries(store, cli) -> list[dict]:
     return rows
 
 
-def _clause_texts(store, b: dict) -> dict[str, str]:
-    """Full text of each clause in the bill text that the flags were found in."""
+def _bill_chunks(store, b: dict) -> list[dict]:
+    """Clauses of the bill text that the flags were found in (latest version)."""
     v = store.version(b["bill_doc"]) if b["bill_doc"] else None
     if v is None:
         versions = store.versions(b["id"], "bill")
         v = versions[-1] if versions else None
-    return {c["ref"]: c["text"] for c in store.chunks(v["id"])} if v else {}
+    return store.chunks(v["id"]) if v else []
 
 
 # Official status -> what a visitor understands.
@@ -333,7 +349,7 @@ narrow the list by status, power or bill type, <a href="{{root}}search/">use sea
     ctx.write("bills/", "All bills", body, "Every bill billwatch has read.", "bills")
 
 
-def _bill_page(ctx, b, j, f, amended, labels, clause_texts=None):
+def _bill_page(ctx, b, j, f, amended, labels, clause_texts=None, short=None):
     bid = b["id"]
     filters = _pagefind_filters(b, f, labels)
     who = j["sponsor_or_portfolio"]
@@ -350,6 +366,7 @@ def _bill_page(ctx, b, j, f, amended, labels, clause_texts=None):
         f"<p class='status-line'><strong>{e(f['status'])}</strong>"
         + (f" · last activity {e(_human(b['activity']))}" if b["activity"] else "")
         + f" · <a href='{e(j['url'])}' data-pagefind-ignore>Official bill page</a></p>",
+        (f"<p class='in-short'><strong>In short:</strong> {' '.join(short)}</p>" if short else ""),
         _track(f),
         "<div class='glance'>",
         _found_block(f, labels, bid),
@@ -1019,18 +1036,6 @@ def _short_plain(rule, cap: bool = False) -> str:
     return _cap(text) if cap else text
 
 
-def _person(name: str) -> str:
-    """APH sponsor names: "HOGAN, Kevin, MP" -> "Kevin Hogan MP"; "BABET, Sen Ralph" -> "Sen Ralph Babet"."""
-    parts = [p.strip() for p in name.split(",")]
-    if len(parts) < 2 or not parts[0].isupper():
-        return name
-    surname = parts[0].title()
-    first = parts[1]
-    if first.startswith("Sen "):
-        return f"Sen {first[4:]} {surname}"
-    return " ".join(x for x in (first, surname, *parts[2:]) if x)
-
-
 _EXT_LINK = re.compile(r"<a ([^>]*?href=['\"]https?://[^'\"]*['\"][^>]*)>(.*?)</a>", re.DOTALL)
 
 
@@ -1623,6 +1628,9 @@ details.flag[open] { padding-bottom: 0.75rem; }
 .sources p { line-height: 1.9; }
 
 .term { color: var(--ink-2); font-size: 0.9em; }
+.in-short { font-family: var(--serif); font-size: 1.15rem; line-height: 1.5; max-width: 66ch;
+  margin: 0 0 1.5rem; }
+cite.act-name { font-style: italic; }
 details.full { margin: 0.35rem 0 0 1.75rem; }
 details.full > summary { font-size: 0.9rem; }
 .clause { font-family: var(--serif); font-size: 1rem; line-height: 1.55; max-width: 68ch;

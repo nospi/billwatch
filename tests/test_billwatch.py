@@ -315,3 +315,85 @@ def test_derivative_use_rule_matches():
         )
     ]
     assert {h.rule for h in analyse.flag(c, rules)} >= {"derivative-use"}
+
+
+def _chunk(ref, heading, location, text):
+    return {"ref": ref, "heading": heading, "location": location, "text": text}
+
+
+def test_in_short_new_law():
+    from billwatch import in_short
+
+    chunks = [_chunk("cl 1", "Short title", "", "This Act is the Example Commission Act 2026.")]
+    chunks += [_chunk(f"cl {n}", "X", "Part 1", "Text.") for n in range(2, 9)]
+    bill = {
+        "type": "Government",
+        "who": "Home Affairs",
+        "status": "Before Senate",
+        "progress": [
+            {"chamber": "House of Representatives", "event": "Introduced", "date": "25 Mar 2026"}
+        ],
+    }
+    text = " ".join(
+        in_short.sentences(
+            bill,
+            chunks,
+            "Before the Senate",
+            [("covert-powers", 26), ("immunity", 6)],
+            {"covert-powers": "powers that can be used in secret"},
+        )
+    )
+    assert "makes a new law, the <cite class='act-name'>Example Commission Act 2026</cite>." in text
+    assert "It has 8 clauses." in text and "Home Affairs portfolio" in text
+    assert "introduced in the House of Representatives on 25 March 2026" in text
+    assert "It is now before the Senate." in text
+    assert "2 kinds of power, most about powers that can be used in secret." in text
+
+
+def test_in_short_amending_private_repeal_and_law():
+    from billwatch import in_short
+
+    chunks = [
+        _chunk("cl 1", "Short title", "", "This Act is the Example Amendment Act 2026."),
+        _chunk("cl 2", "Commencement", "", "x"),
+        _chunk("cl 3", "Schedules", "", "x"),
+        _chunk("Sch 1 item 1", "Section 2", "Sch 1, Crimes Act 1914", "Repeal the section."),
+        _chunk("Sch 1 item 2", "The whole of the Act", "Sch 1, Old Act 1990", "Repeal the Act."),
+    ]
+    bill = {
+        "type": "Private",
+        "who": "MCGRATH, Sen James",
+        "status": "Act",
+        "progress": [
+            {"chamber": "Senate", "event": "Introduced", "date": "01 Jul 2026"},
+            {"chamber": "Senate", "event": "Assent", "date": "11 Sep 2026"},
+        ],
+    }
+    text = " ".join(
+        in_short.sentences(bill, chunks, "Now law", [("secrecy", 2)], {"secrecy": "secrecy"})
+    )
+    assert "changes one law: the <cite class='act-name'>Crimes Act 1914</cite>." in text
+    assert "It ends (repeals) the <cite class='act-name'>Old Act 1990</cite>." in text
+    assert "It makes 2 changes, in 1 schedule." in text
+    assert "Sen James McGrath brought it, as a private member's bill." in text
+    assert "It became law on 11 September 2026." in text
+    assert "clauses about 1 kind of power: secrecy." in text
+
+
+def test_in_short_budget_and_short_new_law():
+    from billwatch import in_short
+
+    budget = [
+        _chunk("cl 1", "Short title", "", "This Act is the Appropriation Act (No. 1) 2026-2027.")
+    ]
+    budget += [_chunk(f"cl {n}", "X", "", "Text.") for n in range(2, 14)]
+    s = in_short.structure(budget)
+    assert s["new_act"] == "Appropriation Act (No. 1) 2026-2027"
+    text = " ".join(in_short.sentences({}, budget, "", [], {}))
+    assert "It allows the government to spend money." in text
+    short = [
+        _chunk("cl 1", "Short title", "", "This Act is the Australia Day Act 2025."),
+        _chunk("cl 2", "Commencement", "", "x"),
+        _chunk("cl 3", "Australia Day", "", "x"),
+    ]
+    assert in_short.structure(short)["new_act"] == "Australia Day Act 2025"

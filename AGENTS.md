@@ -25,7 +25,7 @@ With Docker, put `docker compose run --rm` before each `billwatch` command in th
 
 ## Without installing anything
 
-The public website (when it is live) publishes the same JSON: `/api/bills.json`, `/api/deadlines.json`, `/api/amended.json` and `/api/bills/<id>.json`. The fields are the same as below. Use these if you cannot run billwatch. The same rules apply. It also has Atom feeds: `/feeds/bills.xml` (new and changed bills), `/feeds/deadlines.xml`, and `/feeds/powers/<rule-id>.xml` (bills with one kind of power; rule IDs as in `billwatch rules`).
+The public website (when it is live) publishes the same JSON: `/api/bills.json`, `/api/deadlines.json`, `/api/amended.json` and `/api/bills/<id>.json`. The fields are the same as below. Use these if you cannot run billwatch. The same rules apply. Each `/api/bills/<id>.json` on the website also has `in_short`: a factual plain-English summary built only from stored facts (Act name, laws changed or repealed, size, who brought it, stages, kinds of power). You may quote it as billwatch's summary. It is not APH text. It also has Atom feeds: `/feeds/bills.xml` (new and changed bills), `/feeds/deadlines.xml`, and `/feeds/powers/<rule-id>.xml` (bills with one kind of power; rule IDs as in `billwatch rules`).
 
 ## Check the setup
 

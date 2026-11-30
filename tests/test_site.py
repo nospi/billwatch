@@ -137,7 +137,7 @@ def test_site_pages_feeds_and_api(tmp_path, monkeypatch):
 
     # Amended bill: a changes page with the flag gained.
     changes = (out / "bills" / "r1" / "changes" / "index.html").read_text()
-    assert "Flags gained" in changes and "<ins>" in changes
+    assert "Flagged clauses added" in changes and "<ins>" in changes
     # Deadline shows on the home page and deadlines page.
     assert "Legal Committee" in (out / "deadlines" / "index.html").read_text()
     # Relative links from a nested page.

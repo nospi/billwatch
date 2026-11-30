@@ -26,6 +26,7 @@ class Rule:
     weight: int
     why: str
     patterns: list[re.Pattern]
+    plain: str = ""  # "N clauses about <plain>" on the public site
 
 
 @dataclass
@@ -57,6 +58,7 @@ def load_rules(home: Path | None = None) -> list[Rule]:
             label=r["label"],
             weight=int(r.get("weight", 1)),
             why=r.get("why", ""),
+            plain=r.get("plain", ""),
             patterns=[re.compile(p, re.IGNORECASE) for p in r["patterns"]],
         )
         for r in yaml.safe_load(raw)["rules"]

@@ -4,6 +4,8 @@
 # them on every clause (heading + text) of a bill and records which clauses
 # match. A rule match is a reason to READ that clause. It is not a finding.
 #
+# plain: a phrase for the public site, completing "N clauses about ...".
+#
 # weight: how much one matching rule adds to a bill's score (counted once per
 # bill, however many clauses match).
 #
@@ -13,6 +15,7 @@
 rules:
   - id: self-incrimination
     label: Privilege against self-incrimination
+    plain: "the right not to give evidence against yourself (privilege against self-incrimination)"
     weight: 3
     why: The bill may compel answers that can incriminate the person.
     patterns:
@@ -22,6 +25,7 @@ rules:
 
   - id: legal-privilege
     label: Legal professional privilege
+    plain: "keeping advice from your lawyer confidential (legal professional privilege)"
     weight: 3
     why: The bill deals with lawyer-client privilege. It may protect or override it; read the clause.
     patterns:
@@ -30,6 +34,7 @@ rules:
 
   - id: compelled-examination
     label: Compelled examination or questioning
+    plain: "making people attend and answer questions"
     weight: 2
     why: A person can be summonsed to attend and answer questions.
     patterns:
@@ -40,6 +45,7 @@ rules:
 
   - id: non-judicial-warrant
     label: Warrant issued by a minister or official, not a court
+    plain: "warrants or approvals given by a minister or official, not a court"
     weight: 3
     why: A minister or official, not a judge, can authorise a search or other intrusion.
     patterns:
@@ -48,6 +54,7 @@ rules:
 
   - id: covert-powers
     label: Covert powers
+    plain: "powers that can be used in secret"
     weight: 3
     why: The power can be used in secret, without notice to the affected person.
     patterns:
@@ -57,6 +64,7 @@ rules:
 
   - id: immunity
     label: Immunity from liability for officials
+    plain: "protecting officials or others from being sued or charged"
     weight: 3
     why: Officials or participants may be protected from civil or criminal liability.
     patterns:
@@ -66,6 +74,7 @@ rules:
 
   - id: non-suspect
     label: Powers usable against people who are not suspects
+    plain: "powers that can be used on people who are not suspects"
     weight: 3
     why: The text suggests powers can apply whether or not the person is suspected of an offence.
     patterns:
@@ -74,6 +83,7 @@ rules:
 
   - id: secrecy
     label: Secrecy and non-disclosure offences
+    plain: "secrecy, and offences for telling other people"
     weight: 2
     why: People may commit an offence if they tell others about the matter, for example a summons.
     patterns:
@@ -84,6 +94,7 @@ rules:
 
   - id: reverse-burden
     label: Reverse burden of proof
+    plain: "making the accused person prove a matter (reverse burden of proof)"
     weight: 2
     why: The defendant must prove a matter, not the prosecution.
     patterns:
@@ -91,6 +102,7 @@ rules:
 
   - id: strict-liability
     label: Strict liability offences
+    plain: "offences where intent does not need to be proved (strict liability)"
     weight: 1
     why: The prosecution does not need to prove intent.
     patterns:
@@ -98,6 +110,7 @@ rules:
 
   - id: high-penalty
     label: Imprisonment of 5 years or more
+    plain: "prison terms of 5 years or more"
     weight: 1
     why: The bill creates or changes offences with heavy prison terms.
     patterns:
@@ -106,6 +119,7 @@ rules:
 
   - id: detention
     label: Detention, arrest or apprehension
+    plain: "detaining, arresting or apprehending people"
     weight: 2
     why: A person can be detained, arrested or apprehended.
     patterns:
@@ -116,6 +130,7 @@ rules:
 
   - id: travel-restriction
     label: Passport or travel restrictions
+    plain: "taking passports or stopping travel"
     weight: 2
     why: A person can be made to surrender travel documents or be stopped from leaving.
     patterns:
@@ -124,6 +139,7 @@ rules:
 
   - id: surveillance-data
     label: Surveillance, interception or data access
+    plain: "surveillance, interception or access to data"
     weight: 2
     why: The bill deals with interception, surveillance devices, computer access or stored data.
     patterns:
@@ -134,6 +150,7 @@ rules:
 
   - id: identity-biometrics
     label: Digital ID, biometrics or age verification
+    plain: "digital ID, biometrics, age checks or proof of identity"
     weight: 2
     why: The bill deals with identity systems, biometrics or age checks.
     patterns:
@@ -146,6 +163,7 @@ rules:
 
   - id: speech-content
     label: Speech, content removal or misinformation
+    plain: "limits on speech, removing content, or misinformation"
     weight: 2
     why: The bill may limit what people can say or publish online.
     patterns:
@@ -156,6 +174,7 @@ rules:
 
   - id: delegated-power
     label: Broad delegated law-making (Henry VIII clauses)
+    plain: "letting the government change how the law works by regulation (Henry VIII clauses)"
     weight: 2
     why: The executive can change how the Act works by regulation or rules, without a new Act.
     patterns:
@@ -164,6 +183,7 @@ rules:
 
   - id: no-review
     label: Decisions excluded from review
+    plain: "decisions that cannot be reviewed or appealed"
     weight: 1
     why: Some decisions cannot be reviewed on their merits or by a court.
     patterns:
@@ -173,6 +193,7 @@ rules:
 
   - id: retrospective
     label: Retrospective operation
+    plain: "applying the law to things done before it started (retrospective laws)"
     weight: 2
     why: The law may apply to conduct that happened before it commenced.
     patterns:

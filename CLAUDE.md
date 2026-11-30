@@ -20,7 +20,9 @@ On-demand CLI that watches Commonwealth bills (APH), flags coercive powers with 
 - `src/billwatch/store.py`: SQLite.
 - `src/billwatch/cli.py`: Typer commands. Every command an agent uses has `--json` (stdout only; progress to stderr).
 - `src/billwatch/diff.py`: clause-by-clause comparison of versions, flags gained/lost.
-- `src/billwatch/site.py`: static site generator (`billwatch site`). Escape every APH value with `e()`; relative links via `{root}`; no inline scripts (strict CSP in `_HEADERS`); APH attribution + disclaimer in every page footer. Same JSON shapes as the CLI `--json`.
+- `.impeccable.md`: design context for the public site (users, calm/factual editorial-record personality, WCAG 2.2 AA, principles). Read it before any site design change. `docs/design/jtbd-and-critique.md` has the jobs-to-be-done analysis.
+- `src/billwatch/static/fonts/`: Newsreader + Atkinson Hyperlegible Next (OFL, licences beside them), copied into the site by `build`.
+- `src/billwatch/site.py`: static site generator (`billwatch site`). Bill pages answer the visitor's questions in order (status + 5-step track, what billwatch found as plain sentences from each rule's `plain` field, what you can do), then the detail. Escape every APH value with `e()`; relative links via `{root}`; no inline scripts (strict CSP in `_HEADERS`); APH attribution + disclaimer in every page footer. Same JSON shapes as the CLI `--json`.
 - `docs/publishing.md` + `scripts/publish.sh`: fetch → site → wrangler deploy to Cloudflare Pages via the compose `publish` profile (runs on a home server; GitHub runners are blocked by the APH firewall).
 - `scripts/build_pdf.py`: renders `README.md` to the user PDF. Change the README, never the PDF.
 - `Dockerfile`, `docker-compose.yml`, `docker/entrypoint.sh`: hardened container (non-root, read-only, no capabilities, no ports); seeds an empty volume with `seed --if-empty`. Keep these restrictions.

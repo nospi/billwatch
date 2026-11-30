@@ -1,6 +1,6 @@
 [project]
 name = "billwatch"
-version = "0.3.1"
+version = "0.3.2"
 description = "Watch bills in the Parliament of Australia: flag coercive powers with clause citations, track versions and committee submission deadlines."
 readme = "README.md"
 license = "MIT"

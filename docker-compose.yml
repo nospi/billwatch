@@ -47,9 +47,8 @@ services:
     command: ["site", "--out", "/site"]
     environment:  # replaces the anchor's environment, so repeat what the site needs
       BILLWATCH_SEED: "1"
-      # Optional visit counts (Umami). Set both in .env; leave empty to turn off.
-      BILLWATCH_ANALYTICS_SRC: ${BILLWATCH_ANALYTICS_SRC:-}
-      BILLWATCH_ANALYTICS_ID: ${BILLWATCH_ANALYTICS_ID:-}
+      # Optional visit counts (Cloudflare Web Analytics). Set in .env; leave empty to turn off.
+      BILLWATCH_CF_ANALYTICS_TOKEN: ${BILLWATCH_CF_ANALYTICS_TOKEN:-}
     volumes:
       - billwatch-data:/data
       - billwatch-site:/site

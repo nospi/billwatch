@@ -1108,15 +1108,13 @@ def site_(
     search: Annotated[
         bool, typer.Option(help="Build the search index (needs the 'site' extra: pagefind).")
     ] = True,
-    analytics_src: Annotated[
+    analytics: Annotated[
         str,
         typer.Option(
-            envvar="BILLWATCH_ANALYTICS_SRC",
-            help="Umami script address (https://...). Off when empty.",
+            "--cf-analytics-token",
+            envvar="BILLWATCH_CF_ANALYTICS_TOKEN",
+            help="Cloudflare Web Analytics site token. Off when empty.",
         ),
-    ] = "",
-    analytics_id: Annotated[
-        str, typer.Option(envvar="BILLWATCH_ANALYTICS_ID", help="Umami website ID.")
     ] = "",
 ):
     """Build a static website from the database: bill reports, deadlines, feeds and JSON.
@@ -1125,12 +1123,9 @@ def site_(
     """
     from . import site as site_mod
 
-    if bool(analytics_src) != bool(analytics_id):
-        raise typer.BadParameter("Give both --analytics-src and --analytics-id, or neither.")
-    analytics = (analytics_src, analytics_id) if analytics_src else None
     with console.status("Building the site…"):
         result = site_mod.build(
-            _store(), analyse.load_rules(home()), out, base_url, search, analytics
+            _store(), analyse.load_rules(home()), out, base_url, search, analytics or None
         )
     console.print(
         f"Wrote {result['pages']} pages for {result['bills']} bills to {out}/. "

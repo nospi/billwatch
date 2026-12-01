@@ -2,6 +2,8 @@ import hashlib
 import json
 import xml.etree.ElementTree as ET
 
+import pytest
+
 from billwatch import analyse, diff, site
 from billwatch.store import Store
 
@@ -235,16 +237,19 @@ def test_analytics_off_by_default_and_on_when_given(tmp_path, monkeypatch):
     store, rules = _store(tmp_path, monkeypatch)
     out = tmp_path / "off"
     site.build(store, rules, out, "https://example.test", search=False)
-    assert "data-website-id" not in (out / "index.html").read_text()
-    assert "umami" not in (out / "_headers").read_text()
+    assert "cloudflareinsights" not in (out / "index.html").read_text()
+    assert "cloudflareinsights" not in (out / "_headers").read_text()
     assert "Visits" not in (out / "about" / "index.html").read_text()
 
     out = tmp_path / "on"
-    src = "https://umami.example/stats.js"
-    site.build(store, rules, out, "https://example.test", search=False, analytics=(src, "abc-123"))
+    token = "0123456789abcdef0123456789abcdef"
+    site.build(store, rules, out, "https://example.test", search=False, analytics=token)
     page = (out / "index.html").read_text()
-    assert f'<script defer src="{src}" data-website-id="abc-123"></script>' in page
+    assert f'data-cf-beacon=\'{{"token": "{token}"}}\'' in page
     headers = (out / "_headers").read_text()
-    assert "script-src 'self' https://umami.example 'wasm-unsafe-eval'" in headers
-    assert "connect-src 'self' https://umami.example;" in headers
+    assert "script-src 'self' https://static.cloudflareinsights.com 'wasm-unsafe-eval'" in headers
+    assert "connect-src 'self' https://cloudflareinsights.com;" in headers
     assert "Visits" in (out / "about" / "index.html").read_text()
+
+    with pytest.raises(ValueError):
+        site.build(store, rules, tmp_path / "bad", "https://x.test", search=False, analytics="a'b")

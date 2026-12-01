@@ -25,11 +25,10 @@ Do not run the job on a computer that holds sensitive work. A home server, for e
     CLOUDFLARE_API_TOKEN=<token>
     CLOUDFLARE_ACCOUNT_ID=<account id>
     PAGES_PROJECT=billwatch-au
-    # Optional: count visits with Umami. Leave both out to turn analytics off.
-    BILLWATCH_ANALYTICS_SRC=https://umami.example/stats.js
-    BILLWATCH_ANALYTICS_ID=<website id>
+    # Optional: count visits with Cloudflare Web Analytics. Leave out to turn analytics off.
+    BILLWATCH_CF_ANALYTICS_TOKEN=<site token>
     ```
-    If you set the analytics values, the site loads the Umami script, the Content-Security-Policy allows its origin, and the About page tells visitors that we count visits.
+    To get the token, open the Cloudflare dashboard, go to **Analytics & Logs > Web Analytics**, select **Add a site**, enter the site's hostname, and copy the `token` value from the JS snippet. Do not turn on automatic setup: billwatch adds the snippet itself. If you set the token, the site loads the beacon, the Content-Security-Policy allows `static.cloudflareinsights.com` and `cloudflareinsights.com`, and the About page tells visitors that we count visits.
 6. **Create the Pages project** (once):
     ```bash
     docker compose --profile publish run --rm deploy sh -c 'npx --yes wrangler@4 pages project create "$PAGES_PROJECT" --production-branch main'

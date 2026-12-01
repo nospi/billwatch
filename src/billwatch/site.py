@@ -9,8 +9,8 @@ serious, is it law yet, what can I do, where is the proof.
 Every value from APH is HTML-escaped. Links are relative, so the output works at any
 address and from a local folder. Pages have no inline scripts, so a strict
 Content-Security-Policy (see _HEADERS) applies. Analytics are off unless the caller
-gives an Umami script address and website ID; then that origin joins the CSP. Each page carries the APH attribution
-that the CC BY-NC-ND 4.0 licence needs, and the billwatch disclaimer.
+gives a Cloudflare Web Analytics site token; then the beacon's two hosts join the CSP.
+Each page carries the APH attribution that the CC BY-NC-ND 4.0 licence needs, and the billwatch disclaimer.
 """
 
 from __future__ import annotations
@@ -32,6 +32,7 @@ from .in_short import person as _person
 
 DEFAULT_BASE_URL = "https://billwatch-au.pages.dev"
 SOURCE_URL = "https://github.com/nospi/billwatch"
+CF_BEACON_SRC = "https://static.cloudflareinsights.com/beacon.min.js"
 DISCLAIMER = "billwatch shows clauses to read. It does not give legal conclusions."
 ATTRIBUTION = (
     "Bill text and committee details come from the "
@@ -59,11 +60,11 @@ def build(
     out: Path,
     base_url: str = DEFAULT_BASE_URL,
     search: bool = True,
-    analytics: tuple[str, str] | None = None,
+    analytics: str | None = None,
 ) -> dict:
     """Write the whole site to `out` (replacing it). Returns counts for the caller.
 
-    `analytics` is an optional (Umami script URL, website ID) pair. Off by default, so a
+    `analytics` is an optional Cloudflare Web Analytics site token. Off by default, so a
     self-hosted copy never reports to anyone.
     """
     # The JSON shapes are the CLI's `--json` shapes; import here to avoid a cycle.
@@ -82,6 +83,8 @@ def build(
     fonts = resources.files("billwatch").joinpath("static", "fonts")
     for f in fonts.iterdir():
         (out / "assets" / "fonts" / f.name).write_bytes(f.read_bytes())
+    if analytics and not re.fullmatch(r"[A-Za-z0-9]{16,64}", analytics):
+        raise ValueError("The Cloudflare Web Analytics token must be letters and digits only.")
     (out / "_headers").write_text(_headers(analytics))
     (out / "robots.txt").write_text(f"User-agent: *\nAllow: /\nSitemap: {base_url}/sitemap.xml\n")
 
@@ -724,8 +727,9 @@ new appears, the app shows it. Free feed reader apps include
 
 def _about_page(ctx):
     visits = (
-        "<h2>Visits</h2>\n<p>We count visits with Umami. It sets no cookies. It does not "
-        "store who you are. We use the counts only to see which pages people read.</p>\n"
+        "<h2>Visits</h2>\n<p>We count visits with Cloudflare Web Analytics. It sets no cookies. "
+        "It does not follow you to other sites. We use the counts only to see which pages "
+        "people read.</p>\n"
         if ctx.analytics
         else ""
     )
@@ -1337,7 +1341,7 @@ def _layout(root, title, body, description, ctx, section) -> str:
     )
     header_search = "" if section in ("search", "home") else _search_form("header")
     stats = (
-        f'\n<script defer src="{e(ctx.analytics[0])}" data-website-id="{e(ctx.analytics[1])}"></script>'
+        f"\n<script defer src='{CF_BEACON_SRC}' data-cf-beacon='{{\"token\": \"{ctx.analytics}\"}}'></script>"
         if ctx.analytics
         else ""
     )
@@ -1417,21 +1421,13 @@ def _human(iso: str | None) -> str:
 # -------------------------------------------------------------------- static
 
 
-def _origin(url: str) -> str:
-    m = re.match(r"https://[^/?#\s;']+", url)
-    if not m:
-        raise ValueError(f"Analytics script must be an https:// address: {url!r}")
-    return m.group(0)
-
-
-def _headers(analytics: tuple[str, str] | None) -> str:
-    """The _headers file. An analytics origin may load its script and receive its pings."""
+def _headers(analytics: str | None) -> str:
+    """The _headers file. With analytics, the beacon may load and send its counts."""
     if not analytics:
         return _HEADERS
-    o = _origin(analytics[0])
-    return _HEADERS.replace("script-src 'self'", f"script-src 'self' {o}").replace(
-        "connect-src 'self'", f"connect-src 'self' {o}"
-    )
+    return _HEADERS.replace(
+        "script-src 'self'", "script-src 'self' https://static.cloudflareinsights.com"
+    ).replace("connect-src 'self'", "connect-src 'self' https://cloudflareinsights.com")
 
 
 _HEADERS = """/*

@@ -251,5 +251,11 @@ def test_analytics_off_by_default_and_on_when_given(tmp_path, monkeypatch):
     assert "connect-src 'self' https://cloudflareinsights.com;" in headers
     assert "Visits" in (out / "about" / "index.html").read_text()
 
+    out = tmp_path / "auto"
+    site.build(store, rules, out, "https://example.test", search=False, analytics="auto")
+    assert "cloudflareinsights" not in (out / "index.html").read_text()  # Cloudflare injects it
+    assert "https://static.cloudflareinsights.com" in (out / "_headers").read_text()
+    assert "Visits" in (out / "about" / "index.html").read_text()
+
     with pytest.raises(ValueError):
         site.build(store, rules, tmp_path / "bad", "https://x.test", search=False, analytics="a'b")

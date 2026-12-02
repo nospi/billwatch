@@ -26,9 +26,9 @@ Do not run the job on a computer that holds sensitive work. A home server, for e
     CLOUDFLARE_ACCOUNT_ID=<account id>
     PAGES_PROJECT=billwatch-au
     # Optional: count visits with Cloudflare Web Analytics. Leave out to turn analytics off.
-    BILLWATCH_CF_ANALYTICS_TOKEN=<site token>
+    BILLWATCH_CF_ANALYTICS=auto
     ```
-    To get the token, open the Cloudflare dashboard, go to **Analytics & Logs > Web Analytics**, select **Add a site**, enter the site's hostname, and copy the `token` value from the JS snippet. Do not turn on automatic setup: billwatch adds the snippet itself. If you set the token, the site loads the beacon, the Content-Security-Policy allows `static.cloudflareinsights.com` and `cloudflareinsights.com`, and the About page tells visitors that we count visits.
+    A `pages.dev` site cannot use **Add a site** on the Web Analytics page. Use the Pages switch instead: go to **Workers & Pages**, select the project, open **Metrics**, and select **Enable** under Web Analytics. Cloudflare then adds the beacon to each page when it serves it. Set `BILLWATCH_CF_ANALYTICS=auto` so the Content-Security-Policy allows `static.cloudflareinsights.com` and `cloudflareinsights.com`. Without it, the policy blocks the beacon and nothing is counted. For a site on your own domain, you can instead add a site manually and set `BILLWATCH_CF_ANALYTICS=<site token>`; billwatch then adds the beacon itself. In both cases the About page tells visitors that we count visits.
 6. **Create the Pages project** (once):
     ```bash
     docker compose --profile publish run --rm deploy sh -c 'npx --yes wrangler@4 pages project create "$PAGES_PROJECT" --production-branch main'

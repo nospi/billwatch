@@ -9,7 +9,8 @@ serious, is it law yet, what can I do, where is the proof.
 Every value from APH is HTML-escaped. Links are relative, so the output works at any
 address and from a local folder. Pages have no inline scripts, so a strict
 Content-Security-Policy (see _HEADERS) applies. Analytics are off unless the caller
-gives a Cloudflare Web Analytics site token; then the beacon's two hosts join the CSP.
+gives Cloudflare Web Analytics: a site token (we add the beacon) or "auto" (Cloudflare
+Pages injects it). Either way the beacon's two hosts join the CSP.
 Each page carries the APH attribution that the CC BY-NC-ND 4.0 licence needs, and the billwatch disclaimer.
 """
 
@@ -64,8 +65,10 @@ def build(
 ) -> dict:
     """Write the whole site to `out` (replacing it). Returns counts for the caller.
 
-    `analytics` is an optional Cloudflare Web Analytics site token. Off by default, so a
-    self-hosted copy never reports to anyone.
+    `analytics` turns on Cloudflare Web Analytics. Give a site token to add the beacon to
+    each page, or "auto" when Cloudflare Pages injects the beacon itself (the one-click
+    setup); "auto" only opens the CSP. Off by default, so a self-hosted copy never reports
+    to anyone.
     """
     # The JSON shapes are the CLI's `--json` shapes; import here to avoid a cycle.
     from . import cli
@@ -83,8 +86,8 @@ def build(
     fonts = resources.files("billwatch").joinpath("static", "fonts")
     for f in fonts.iterdir():
         (out / "assets" / "fonts" / f.name).write_bytes(f.read_bytes())
-    if analytics and not re.fullmatch(r"[A-Za-z0-9]{16,64}", analytics):
-        raise ValueError("The Cloudflare Web Analytics token must be letters and digits only.")
+    if analytics and not re.fullmatch(r"[A-Za-z0-9]{16,64}|auto", analytics):
+        raise ValueError('Cloudflare Web Analytics: give "auto" or a token of letters and digits.')
     (out / "_headers").write_text(_headers(analytics))
     (out / "robots.txt").write_text(f"User-agent: *\nAllow: /\nSitemap: {base_url}/sitemap.xml\n")
 
@@ -1342,7 +1345,7 @@ def _layout(root, title, body, description, ctx, section) -> str:
     header_search = "" if section in ("search", "home") else _search_form("header")
     stats = (
         f"\n<script defer src='{CF_BEACON_SRC}' data-cf-beacon='{{\"token\": \"{ctx.analytics}\"}}'></script>"
-        if ctx.analytics
+        if ctx.analytics and ctx.analytics != "auto"
         else ""
     )
     return f"""<!DOCTYPE html>

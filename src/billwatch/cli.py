@@ -1111,9 +1111,12 @@ def site_(
     analytics: Annotated[
         str,
         typer.Option(
-            "--cf-analytics-token",
-            envvar="BILLWATCH_CF_ANALYTICS_TOKEN",
-            help="Cloudflare Web Analytics site token. Off when empty.",
+            "--cf-analytics",
+            envvar="BILLWATCH_CF_ANALYTICS",
+            help=(
+                "Cloudflare Web Analytics: a site token (billwatch adds the beacon), or 'auto' "
+                "(Cloudflare Pages adds it; billwatch only allows it). Off when empty."
+            ),
         ),
     ] = "",
 ):

@@ -48,7 +48,7 @@ services:
     environment:  # replaces the anchor's environment, so repeat what the site needs
       BILLWATCH_SEED: "1"
       # Optional visit counts (Cloudflare Web Analytics). Set in .env; leave empty to turn off.
-      BILLWATCH_CF_ANALYTICS_TOKEN: ${BILLWATCH_CF_ANALYTICS_TOKEN:-}
+      BILLWATCH_CF_ANALYTICS: ${BILLWATCH_CF_ANALYTICS:-}  # "auto" or a site token
     volumes:
       - billwatch-data:/data
       - billwatch-site:/site
